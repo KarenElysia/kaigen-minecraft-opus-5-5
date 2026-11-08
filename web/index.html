@@ -135,7 +135,9 @@
     /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
   const threaded = !mobile && self.crossOriginIsolated && typeof SharedArrayBuffer !== "undefined";
   const pick = forced === "mt" || forced === "st" ? forced : threaded ? "mt" : "st";
-  const dir = `./${VERSION}/${pick}/`;
+  // unsubstituted placeholders mean the dev server: main.js and game.wasm sit at the root
+  const dev = VERSION.startsWith("__");
+  const dir = dev ? "./" : `./${VERSION}/${pick}/`;
 
   if (!navigator.gpu) {
     show(`<strong>This demo needs WebGPU.</strong>Try the latest Chrome, Edge or Safari. On iPhone it needs iOS 18 or newer.`);
@@ -144,15 +146,16 @@
       const { createGame } = await import(dir + "main.js");
       const game = createGame({
         canvas,
+        commands: new URLSearchParams(location.search).get("commands") ?? "",
         // Same-origin, resolved from the page so this works on any host.
         // Cooked assets are served by the Worker out of R2 and edge-cached for a
         // year, under a hash of their content so a re-cook is never served stale.
-        baseUrl: new URL("./__ASSETS__/", location.href).href,
+        baseUrl: dev ? undefined : new URL("./__ASSETS__/", location.href).href,
         // Brotli-11, served verbatim with Content-Encoding: br by the site
         // Worker; fetch decodes it natively.
         // Absolute, because the worker resolves this against its own location,
         // not the page — a relative "./mt/..." becomes "/mt/mt/...".
-        wasmUrl: new URL(dir + "game.wasm.br", location.href).href,
+        wasmUrl: dev ? undefined : new URL(dir + "game.wasm.br", location.href).href,
       });
 
       game.oncrash = (m) => show(`<strong>The demo crashed.</strong>${m ?? ""}`);
