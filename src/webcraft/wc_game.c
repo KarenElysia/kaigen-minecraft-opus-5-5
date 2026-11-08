@@ -35,6 +35,7 @@ String wc_clock_string(f32 day_time, Allocator *alloc) {
 }
 
 void wc_game_set_mode(WcGame *g, WcMode m) {
+  if (g->mode == WC_MODE_INVENTORY && m != WC_MODE_INVENTORY) wc_inv_return_held(&g->inv);
   g->mode = m;
   if (m != WC_MODE_PLAYING && os_is_mouse_locked()) os_lock_mouse(false);
 }
@@ -42,6 +43,7 @@ void wc_game_set_mode(WcGame *g, WcMode m) {
 void wc_game_lock(WcGame *g) {
   if (!g->started) return;
   if (!g->test_play && !g->touch_mode) os_lock_mouse(true);
+  if (g->mode == WC_MODE_INVENTORY) wc_inv_return_held(&g->inv);
   g->mode = WC_MODE_PLAYING;
 }
 
@@ -52,7 +54,7 @@ void wc_game_set_hour(WcGame *g, f32 hour) { g->day_time = m_fmodf((hour - 6.0f)
 
 void wc_game_select(WcGame *g, u32 slot) {
   g->selected = slot;
-  if (g->hotbar[slot] != B_AIR) wc_game_toast(g, wc_block_label[g->hotbar[slot]]);
+  if (g->inv.slots[slot].item != B_AIR) wc_game_toast(g, wc_block_label[g->inv.slots[slot].item]);
 }
 
 void wc_game_apply_settings(WcGame *g) {
@@ -83,6 +85,7 @@ hz_internal void wc_start_world(WcGame *g) {
   g->health = WC_PLAYER_MAX_HEALTH;
   g->hurt_flash = 0;
   wc_mobs_clear(&g->mobs);
+  memzero_struct(&g->drops);
   g->started = false;
   g->spawn_ready = false;
   g->ready_frames = 0;
@@ -91,14 +94,32 @@ hz_internal void wc_start_world(WcGame *g) {
   wc_render_invalidate_history(&g->renderer);
 }
 
+// survival starts with an empty bag, creative with the default blocks on the hotbar
+void wc_game_reset_inventory(WcGame *g) {
+  if (g->survival) wc_inv_clear(&g->inv);
+  else wc_inv_creative_hotbar(&g->inv);
+}
+
 void wc_game_new_world(WcGame *g) {
+  g->save.from_save = false;
+  g->save.rev_saved = 0xffffffffu;
   wc_edits_clear(&g->edits);
-  mem_zero(g->gathered, sizeof(u32) * WC_BLOCK_IDS);
   g->seed = random_u32(&g->rng) & 0x7fffffffu;
-  mem_cpy(g->hotbar, wc_default_hotbar, WC_HOTBAR_SLOTS);
-  if (g->survival) mem_zero(g->hotbar, WC_HOTBAR_SLOTS);
+  wc_game_reset_inventory(g);
   g->day_time = 0.08f;
   wc_start_world(g);
+}
+
+// F4 replaces the world with a new one: with a saved world a second press within 4 s confirms it
+hz_internal void wc_toggle_survival(WcGame *g) {
+  WcSave *s = &g->save;
+  if (s->exists && !g->scripted && s->f4_confirm_t <= 0) {
+    s->f4_confirm_t = 4;
+    wc_game_toast(g, "Press F4 again: a new world replaces your saved world");
+    return;
+  }
+  s->f4_confirm_t = 0;
+  wc_game_set_survival(g, !g->survival);
 }
 
 void wc_game_set_survival(WcGame *g, b32 survival) {
@@ -108,12 +129,77 @@ void wc_game_set_survival(WcGame *g, b32 survival) {
 }
 
 // first update: settings applied, then the world from the scripted or a random seed
+void wc_game_apply_save(WcGame *g, WcSaveData *sd) {
+  WcSave *s = &g->save;
+  g->seed = sd->seed;
+  g->survival = sd->survival != 0;
+  g->selected = sd->selected < WC_HOTBAR_SLOTS ? sd->selected : 0;
+  g->settings.weather = (WcWeatherMode)(sd->weather <= WC_WEATHER_SNOW ? sd->weather : WC_WEATHER_AUTO);
+  g->settings.difficulty = (WcDifficulty)(sd->difficulty <= WC_DIFFICULTY_HARD ? sd->difficulty : WC_DIFFICULTY_NORMAL);
+  g->settings.cloud_coverage = sd->cloud_coverage;
+  g->day_time = sd->day_time;
+  wc_game_apply_settings(g);
+  wc_edits_clear(&g->edits);
+  if (sd->chunks.size && sd->edits.size) {
+    Array(WcSaveChunk) chunks = blob_array_get(WcSaveChunk, &sd->chunks);
+    Array(WcSaveEdit) edits = blob_array_get(WcSaveEdit, &sd->edits);
+    for (u32 i = 0; i < chunks.len; i++) {
+      const WcSaveChunk *c = &chunks.items[i];
+      for (u32 k = 0; k < c->count && c->first + k < edits.len; k++)
+        wc_edits_record(&g->edits, c->cx, c->cz, (u16)edits.items[c->first + k].index, (u8)edits.items[c->first + k].id);
+    }
+  }
+  wc_start_world(g);
+  wc_inv_clear(&g->inv);
+  Array(WcSaveSlot) slots = blob_array_get(WcSaveSlot, &sd->slots);
+  for (u32 i = 0; i < slots.len && i < WC_INV_SLOTS; i++)
+    if (slots.items[i].item < B_COUNT) g->inv.slots[i] = (WcSlot){(u16)slots.items[i].item, (u16)slots.items[i].count};
+  memzero_struct(&g->drops);
+  if (sd->drops.size && sd->drop_slots.size) {
+    Array(WcSaveDrop) drops = blob_array_get(WcSaveDrop, &sd->drops);
+    Array(WcSaveSlot) dslots = blob_array_get(WcSaveSlot, &sd->drop_slots);
+    for (u32 i = 0; i < drops.len && i < WC_MAX_DROPS; i++) {
+      WcDrop *d = &g->drops.items[i];
+      d->active = true;
+      d->pos = (WcV3d){drops.items[i].x, drops.items[i].y, drops.items[i].z};
+      d->life = drops.items[i].life;
+      for (u32 k = 0; k < WC_INV_SLOTS && drops.items[i].first_slot + k < dslots.len; k++) {
+        const WcSaveSlot *ds = &dslots.items[drops.items[i].first_slot + k];
+        if (ds->item < B_COUNT) d->slots[k] = (WcSlot){(u16)ds->item, (u16)ds->count};
+      }
+    }
+  }
+  g->player.pos = (WcV3d){sd->px, sd->py, sd->pz};
+  g->player.yaw = sd->yaw;
+  g->player.pitch = sd->pitch;
+  g->health = sd->health > 0 ? sd->health : WC_PLAYER_MAX_HEALTH;
+  s->loaded = false;
+  s->from_save = true;
+  s->rev_saved = g->edits.revision;
+  mem_cpy(s->snap, g->inv.slots, sizeof(s->snap));
+  s->pos_saved = g->player.pos;
+  s->timer = 0;
+}
+
 hz_internal void wc_boot_start(WcGame *g) {
   if (g->boot != WC_BOOT_START) return;
+  WcSave *s = &g->save;
+  // the saved world is read first; a scripted run ignores it and a failed read starts a fresh world
+  if (!s->probe_started) {
+    s->probe_started = true;
+    wc_save_begin_load(g, false);
+  }
+  wc_save_poll(g);
+  if (s->state != WC_SAVE_IDLE) return;
   g->auto_quality = !g->scripted;
+  if (s->loaded && !g->scripted && !g->has_forced_seed) {
+    wc_game_apply_save(g, (WcSaveData *)s->buf);
+    return;
+  }
   wc_game_apply_settings(g);
   g->seed = g->has_forced_seed ? g->forced_seed : random_u32(&g->rng) & 0x7fffffffu;
   wc_start_world(g);
+  s->rev_saved = 0xffffffffu;
 }
 
 // ---- world interaction ----
@@ -161,25 +247,17 @@ hz_internal void wc_tick_water(WcGame *g) {
   tctx_temp_allocator_end(tmp);
 }
 
-// a gathered cube takes the first empty hotbar slot unless it is already on the bar
-hz_internal void wc_hotbar_collect(WcGame *g, u8 id) {
-  u32 empty = WC_HOTBAR_SLOTS;
-  for (u32 i = 0; i < WC_HOTBAR_SLOTS; i++) {
-    if (g->hotbar[i] == id) return;
-    if (g->hotbar[i] == B_AIR && empty == WC_HOTBAR_SLOTS) empty = i;
-  }
-  if (empty == WC_HOTBAR_SLOTS) return;
-  g->hotbar[empty] = id;
-  if (empty == g->selected) wc_game_toast(g, wc_block_label[id]);
-}
-
 void wc_break_block(WcGame *g, WcRayHit h) {
   wc_entities_trigger_swing(&g->ents);
   if (h.id == B_BEDROCK) return;
   WcWorld *w = &g->world;
+  u16 drop = g->survival ? wc_block_drop(h.id) : 0;
+  if (drop && wc_inv_room(&g->inv, drop) == 0) {
+    wc_game_toast(g, "Inventory full");
+    return;
+  }
   if (!wc_world_set_block(w, h.x, h.y, h.z, B_AIR, true)) return;
-  if (g->gathered[h.id] < 999) g->gathered[h.id]++;
-  if (g->survival && wc_shape[h.id] == WC_SHAPE_CUBE) wc_hotbar_collect(g, h.id);
+  if (drop) wc_inv_add(&g->inv, drop, 1);
   wc_entities_spawn_break(&g->ents, h.id, h.x, h.y, h.z);
   wc_audio_break(&g->audio, h.id);
   // plants, torches and cactus need the block below them
@@ -194,13 +272,12 @@ void wc_break_block(WcGame *g, WcRayHit h) {
 }
 
 void wc_place_block(WcGame *g, WcRayHit h) {
-  u8 id = g->hotbar[g->selected];
-  if (id == B_AIR) return;
-  wc_entities_trigger_swing(&g->ents);
-  if (g->survival && g->gathered[id] == 0) {
-    wc_game_toast(g, "Break some of these blocks first");
+  u8 id = (u8)g->inv.slots[g->selected].item;
+  if (id == B_AIR) {
+    if (g->survival) wc_game_toast(g, "Select a block to place");
     return;
   }
+  wc_entities_trigger_swing(&g->ents);
   i32 x = h.x + h.nx, y = h.y + h.ny, z = h.z + h.nz;
   // clicking a replaceable block (grass, flowers) replaces it directly
   if (wc_replaceable[h.id] && h.id != B_WATER) {
@@ -218,7 +295,7 @@ void wc_place_block(WcGame *g, WcRayHit h) {
     if (!wc_occludes[below] && below != id && below != B_CACTUS) return;
   }
   if (!wc_world_set_block(w, x, y, z, id, true)) return;
-  if (g->survival && g->gathered[id] > 0) g->gathered[id]--;
+  if (g->survival) wc_inv_take_one(&g->inv, g->selected);
   wc_audio_place(&g->audio, id);
   if (id == B_WATER) wc_schedule_water(g, x, y, z, true);
 }
@@ -283,6 +360,31 @@ hz_internal void wc_update_weather(WcGame *g, f32 dt) {
 force_inline b32 wc_down(const WcGame *g, App_InputButtonType k) { return g->input.buttons[k].is_pressed; }
 force_inline b32 wc_pressed(const WcGame *g, App_InputButtonType k) { return g->input.buttons[k].pressed_this_frame; }
 
+hz_internal void wc_toggle_survival(WcGame *g);
+
+// holding the left button wears the targeted block down; looking elsewhere starts over
+hz_internal void wc_mine(WcGame *g, f32 dt) {
+  const WcRayHit *t = &g->target;
+  b32 holding = wc_down(g, MOUSE_LEFT);
+  b32 same = g->mine_progress > 0 && t->x == g->mine_x && t->y == g->mine_y && t->z == g->mine_z;
+  if (!holding || !same) g->mine_progress = 0;
+  g->mine_frac = 0;
+  if (!holding) return;
+  g->mine_x = t->x;
+  g->mine_y = t->y;
+  g->mine_z = t->z;
+  f32 need = wc_block_hardness(t->id);
+  g->mine_progress += dt;
+  if (g->mine_progress >= need) {
+    wc_break_block(g, *t);
+    g->mine_progress = 0;
+    return;
+  }
+  g->mine_frac = g->mine_progress / need;
+  // a swing every half second shows the work and keeps the held block moving
+  if (m_fmodf(g->mine_progress, 0.5f) < dt) wc_entities_trigger_swing(&g->ents);
+}
+
 hz_internal void wc_handle_input(WcGame *g, f32 dt) {
   g->touch_mode = g->input.last_category == INPUT_CATEGORY_TOUCH;
   if (g->mode != WC_MODE_PLAYING || wc_touch_portrait(g)) wc_touch_reset(&g->touch);
@@ -309,7 +411,7 @@ hz_internal void wc_handle_input(WcGame *g, f32 dt) {
     return;
   }
   if ((g->mode == WC_MODE_MENU || g->mode == WC_MODE_PAUSED) && wc_pressed(g, KEY_F4)) {
-    wc_game_set_survival(g, !g->survival);
+    wc_toggle_survival(g);
     return;
   }
   if (g->mode != WC_MODE_PLAYING) return;
@@ -332,7 +434,7 @@ hz_internal void wc_handle_input(WcGame *g, f32 dt) {
   if (wc_pressed(g, KEY_F2)) g->screenshot_requested = true;
   if (wc_pressed(g, KEY_F1)) g->hide_hud = !g->hide_hud;
   if (wc_pressed(g, KEY_F4)) {
-    wc_game_set_survival(g, !g->survival);
+    wc_toggle_survival(g);
     return;
   }
   if (wc_pressed(g, KEY_E)) {
@@ -358,7 +460,9 @@ hz_internal void wc_handle_input(WcGame *g, f32 dt) {
   b32 click_l = wc_pressed(g, MOUSE_LEFT), click_r = wc_pressed(g, MOUSE_RIGHT), click_m = wc_pressed(g, MOUSE_MIDDLE);
   b32 on_mob = click_l && wc_player_attack(g, wc_player_eye(&g->player), wc_player_forward(&g->player));
   if (g->target.hit && !on_mob) {
-    if (click_l || (wc_down(g, MOUSE_LEFT) && g->break_cd <= 0)) {
+    if (g->survival) {
+      wc_mine(g, dt);
+    } else if (click_l || (wc_down(g, MOUSE_LEFT) && g->break_cd <= 0)) {
       wc_break_block(g, g->target);
       g->break_cd = click_l ? 0.3f : 0.22f;
     }
@@ -370,11 +474,11 @@ hz_internal void wc_handle_input(WcGame *g, f32 dt) {
       u8 id = g->target.id;
       u32 existing = WC_HOTBAR_SLOTS;
       for (u32 i = 0; i < WC_HOTBAR_SLOTS; i++)
-        if (g->hotbar[i] == id) existing = i;
+        if (g->inv.slots[i].item == id) existing = i;
       if (existing < WC_HOTBAR_SLOTS) {
         wc_game_select(g, existing);
-      } else if (wc_block_in_inventory[id]) {
-        g->hotbar[g->selected] = id;
+      } else if (!g->survival && wc_block_in_inventory[id]) {
+        g->inv.slots[g->selected] = (WcSlot){id, 1};
         wc_game_toast(g, wc_block_label[id]);
       }
     }
@@ -473,8 +577,14 @@ hz_internal void wc_update_debug_text(WcGame *g) {
   sb_append_format(&sb, "Draw calls: % + shadow %  VRAM(mesh): % MB\n", fmt_u32(g->renderer.stats.draw_calls),
                    fmt_u32(g->renderer.stats.shadow_draw_calls),
                    fmt_f32_p((f32)(g->meshes.quads_used * WC_QUAD_BYTES) / 1048576.0f, 1));
-  sb_append_format(&sb, "Health: %  Mobs: %  Mode: %\n", fmt_f32_p(g->health, 1), fmt_u32(g->mobs.count),
-                   fmt_cstr(g->survival ? "survival" : "creative"));
+  f32 nearest = -1;
+  for (u32 i = 0; i < g->mobs.count; i++) {
+    f64 mx = g->mobs.items[i].pos.x - p->pos.x, mz = g->mobs.items[i].pos.z - p->pos.z;
+    f32 d = (f32)m_sqrt(mx * mx + mz * mz);
+    if (nearest < 0 || d < nearest) nearest = d;
+  }
+  sb_append_format(&sb, "Health: %  Mobs: %  Nearest: % m  Mode: %\n", fmt_f32_p(g->health, 1), fmt_u32(g->mobs.count),
+                   fmt_f32_p(nearest, 1), fmt_cstr(g->survival ? "survival" : "creative"));
   sb_append_format(&sb, "Seed: %", fmt_u32(g->seed));
   if (g->target.hit)
     sb_append_format(&sb, "\nTarget: % @ % % %", fmt_cstr(wc_block_label[g->target.id]), fmt_i32(g->target.x),
@@ -575,8 +685,12 @@ hz_internal void wc_game_update(WcGame *g, AppMemory *memory) {
     WcPlayerInput pin = wc_player_input(g);
     wc_player_update(p, dt, &pin, &g->world, g->elapsed);
   }
+  wc_mobs_tune(g);
+  g->inv_click_cd -= dt;
   wc_survival_update(g, dt);
   wc_theme_update(g);
+  wc_craft_update(g);
+  wc_save_update(g, dt);
   g->water_timer += dt;
   if (g->water_timer > 0.15f && g->water_count) {
     g->water_timer = 0;
@@ -598,6 +712,7 @@ hz_internal void wc_game_update(WcGame *g, AppMemory *memory) {
   g->day_time = m_fmodf(g->day_time + dt * g->time_scale / (g->settings.day_length * 60.0f) + 1.0f, 1.0f);
 
   WcV3d eye = wc_player_eye(p);
+  if (g->mode != WC_MODE_PLAYING || !g->target.hit) g->mine_frac = 0;
   if (g->mode != WC_MODE_PLAYING) g->target = (WcRayHit){0};
   else if (g->touch_mode) g->target = g->touch.target;
   else g->target = wc_raycast(&g->world, eye, wc_player_forward(p), 5.5f);
@@ -641,7 +756,7 @@ hz_internal void wc_game_render(WcGame *g, AppMemory *memory) {
   WcV3d cam = wc_player_camera(p, g->settings.bobbing);
   WcEntityGeometry ents = {.hand_rot = m4_identity()};
   if (g->world_created)
-    ents = wc_entities_build(&g->ents, &g->world, cam, p->yaw, p->pitch, g->hotbar[g->selected], p->bob,
+    ents = wc_entities_build(&g->ents, &g->world, cam, p->yaw, p->pitch, (u8)g->inv.slots[g->selected].item, p->bob,
                              g->settings.bobbing ? p->bob_amount : 0, !g->hide_hud && g->started);
   WcFrameInput in = {
       .cam = cam,
@@ -753,13 +868,18 @@ hz_internal void wc_cmd_seed(const HzCommandCtx *ctx, void *user) {
   f64 v = 0;
   if (!cstr_to_f64(ctx->args, &v)) return;
   g->scripted = true;
+  // a scripted run starts from the defaults, even when the boot read a real save a few frames earlier
+  g->survival = true;
+  g->day_time = 0.08f;
+  g->settings.weather = WC_WEATHER_AUTO;
+  g->settings.difficulty = WC_DIFFICULTY_NORMAL;
+  g->save.from_save = false;
   g->auto_quality = false;
   g->forced_seed = (u32)v;
   g->has_forced_seed = true;
   if (g->boot == WC_BOOT_START) return;
   wc_edits_clear(&g->edits);
-  mem_cpy(g->hotbar, wc_default_hotbar, WC_HOTBAR_SLOTS);
-  if (g->survival) mem_zero(g->hotbar, WC_HOTBAR_SLOTS);
+  wc_game_reset_inventory(g);
   g->seed = g->forced_seed;
   wc_start_world(g);
 }
@@ -832,6 +952,61 @@ hz_internal void wc_cmd_mob(const HzCommandCtx *ctx, void *user) {
   i32 y = wc_floor_i(at.y);
   while (y > 1 && !wc_solid[wc_world_block(&g->world, bx, y - 1, bz)]) y--;
   wc_mobs_spawn_at(&g->mobs, (WcV3d){at.x, y + 0.001, at.z});
+}
+
+// wc_give:<block label>,<count>: puts blocks in the bag (a test tool)
+hz_internal void wc_cmd_give(const HzCommandCtx *ctx, void *user) {
+  WcGame *g = user;
+  u32 len = cstr_len(ctx->args);
+  u32 comma = len;
+  while (comma > 0 && ctx->args[comma - 1] != ',') comma--;
+  if (comma == 0) return;
+  String name = STR((char *)ctx->args, comma - 1);
+  f64 n = 1;
+  cstr_to_f64(ctx->args + comma, &n);
+  for (u32 id = 1; id < B_COUNT; id++) {
+    if (!str_equal(name, cstr_to_str(wc_block_label[id]))) continue;
+    u32 left = wc_inv_add(&g->inv, (u16)id, (u32)n);
+    if (left) log_warn("wc_give: % did not fit", fmt_u32(left));
+    return;
+  }
+  log_warn("wc_give: no block named '%'", fmt_str(name));
+}
+
+// wc_invclick:slot=<n> right=<0|1> shift=<0|1>: the inventory's click rules without a pointer (a test tool)
+hz_internal void wc_cmd_invclick(const HzCommandCtx *ctx, void *user) {
+  WcGame *g = user;
+  f32 slot = 0, right = 0, shift = 0;
+  wc_arg_f32(ctx->args, "slot", &slot);
+  wc_arg_f32(ctx->args, "right", &right);
+  wc_arg_f32(ctx->args, "shift", &shift);
+  wc_inv_click(&g->inv, (u32)slot, right > 0.5f, shift > 0.5f);
+}
+
+// wc_craft:<recipe index>: crafts once without a pointer (a test tool)
+hz_internal void wc_cmd_craft(const HzCommandCtx *ctx, void *user) {
+  WcGame *g = user;
+  f64 i = 0;
+  cstr_to_f64(ctx->args, &i);
+  if (!wc_craft_make(g, (u32)i)) log_info("wc_craft: recipe % not possible", fmt_u32((u32)i));
+}
+
+// wc_spawns:0|1: natural enemy spawns off / on (a test tool)
+hz_internal void wc_cmd_spawns(const HzCommandCtx *ctx, void *user) {
+  WcGame *g = user;
+  g->mobs.spawn_off = ctx->args && ctx->args[0] == '0';
+}
+
+// wc_savenow / wc_loadsave: the saved world without waiting for the autosave (test tools, saved under their own keys)
+hz_internal void wc_cmd_savenow(const HzCommandCtx *ctx, void *user) {
+  UNUSED(ctx);
+  WcGame *g = user;
+  if (!wc_save_now(g)) log_warn("wc_savenow: not started or a save is running");
+}
+
+hz_internal void wc_cmd_loadsave(const HzCommandCtx *ctx, void *user) {
+  UNUSED(ctx);
+  wc_save_begin_load(user, true);
 }
 
 // wc_health:<n>
@@ -918,6 +1093,9 @@ HZ_APP_API void app_init(AppMemory *memory) {
   g->assets = asset_system_create(NULL);
   g->ui = ui_create(NULL, g->assets);
   wc_theme_init(g);
+  wc_craft_init(g);
+  wc_save_init(g);
+  g->mob_asset = asset_load(WcMobAsset, g->assets, .path = "mobs.hzt");
   g->rng = random_create_type(RANDOM_PCG32, os_time_unix_ms());
   wc_settings_defaults(&g->settings);
   g->renderer.settings = wc_settings_render(&g->settings);
@@ -931,16 +1109,14 @@ HZ_APP_API void app_init(AppMemory *memory) {
   wc_entities_init(&g->ents, a, os_time_unix_ms());
   wc_mobs_init(&g->mobs, a, os_time_unix_ms() ^ 0x9e3779b9u);
   g->ents.mobs = &g->mobs;
-  g->gathered = ALLOC_ARRAY(a, u32, WC_BLOCK_IDS);
+  g->ents.drops = &g->drops;
   g->health = WC_PLAYER_MAX_HEALTH;
   g->survival = true;
   wc_audio_init(&g->audio, a);
   wc_edits_init(&g->edits);
   wc_mesh_store_init(&g->meshes, a);
 
-  g->hotbar = ALLOC_ARRAY(a, u8, WC_HOTBAR_SLOTS);
-  mem_cpy(g->hotbar, wc_default_hotbar, WC_HOTBAR_SLOTS);
-  if (g->survival) mem_zero(g->hotbar, WC_HOTBAR_SLOTS);
+  wc_game_reset_inventory(g);
   g->toast = ALLOC_ARRAY(a, char, WC_TOAST_MAX);
   g->debug_text = ALLOC_ARRAY(a, char, 1024);
   g->water_q = ALLOC_ARRAY(a, WcWaterCell, WC_WATER_QUEUE_MAX);
@@ -972,6 +1148,12 @@ HZ_APP_API void app_init(AppMemory *memory) {
   hz_command_register("wc_survival", wc_cmd_survival, g);
   hz_command_register("wc_mob", wc_cmd_mob, g);
   hz_command_register("wc_health", wc_cmd_health, g);
+  hz_command_register("wc_give", wc_cmd_give, g);
+  hz_command_register("wc_savenow", wc_cmd_savenow, g);
+  hz_command_register("wc_loadsave", wc_cmd_loadsave, g);
+  hz_command_register("wc_spawns", wc_cmd_spawns, g);
+  hz_command_register("wc_craft", wc_cmd_craft, g);
+  hz_command_register("wc_invclick", wc_cmd_invclick, g);
 }
 
 HZ_APP_API void app_update_and_render(AppMemory *memory) {

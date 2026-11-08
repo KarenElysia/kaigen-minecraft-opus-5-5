@@ -20,6 +20,7 @@
 #define WC_SETTING_VALUE_W 60.0f
 #define WC_SLIDER_TRACK_W 250.0f
 #define WC_SLIDER_THUMB_W 14.0f
+#define WC_INV_CLICK_COOLDOWN 0.15f
 #define WC_INV_COLS 10
 #define WC_INV_CELL 54.0f
 #define WC_INV_GAP 6.0f
@@ -232,6 +233,7 @@ hz_internal void wc_menu_screen(WcGame *g) {
       ui_element({.layout = {.margin = {.bottom = compact ? 6 : 12}}}) {
         wc_muted(th, "Shaders Edition \xe2\x80\x94 a voxel sandbox", 14);
       }
+      if (g->save.from_save) wc_muted(th, "Your saved world was loaded.", 13);
       wc_muted(th, g->survival ? "Mode: Survival \xc2\xb7 F4 switches (starts a new world)"
                                : "Mode: Creative \xc2\xb7 F4 switches (starts a new world)", 13);
       const char *play = g->mode == WC_MODE_PAUSED ? "Resume" : g->touch_mode ? "Tap to Play" : "Click to Play";
@@ -443,6 +445,7 @@ hz_internal void wc_section(const WcUiProfile *th, const char *title) {
 hz_internal const char *const WC_PRESET_NAMES[] = {"Low", "Medium", "High", "Ultra", "Custom"};
 hz_internal const char *const WC_SHADOW_RES_NAMES[] = {"1024", "2048", "3072", "4096"};
 hz_internal const char *const WC_CLOUD_NAMES[] = {"Off", "Fast", "Fancy"};
+hz_internal const char *const WC_DIFFICULTY_NAMES[] = {"Easy", "Normal", "Hard"};
 hz_internal const char *const WC_WEATHER_NAMES[] = {"Dynamic", "Clear", "Rain", "Drizzle", "Snow"};
 
 hz_internal void wc_settings_screen(WcGame *g, f32 viewport_h) {
@@ -511,6 +514,9 @@ hz_internal void wc_settings_screen(WcGame *g, f32 viewport_h) {
         if (wc_slider(g, WC_SLIDER_SENSITIVITY, "Mouse sensitivity", &s->sensitivity, 0.2f, 3.0f, 0.05f))
           changed = custom = true;
         if (wc_checkbox(g, 6, "View bobbing", &s->bobbing)) changed = custom = true;
+        i32 dmode = wc_dropdown(g, WC_DROPDOWN_DIFFICULTY, "Difficulty", WC_DIFFICULTY_NAMES, ARRAY_SIZE(WC_DIFFICULTY_NAMES),
+                                s->difficulty);
+        if (dmode >= 0) s->difficulty = (WcDifficulty)dmode;
         if (wc_slider(g, WC_SLIDER_VOLUME, "Volume", &s->volume, 0, 1, 0.05f)) changed = custom = true;
         if (wc_slider(g, WC_SLIDER_DAY_LENGTH, "Day length", &s->day_length, 2, 60, 1)) changed = custom = true;
         if (wc_slider(g, WC_SLIDER_CLOUD_COVERAGE, "Cloud coverage", &s->cloud_coverage, 0, 1, 0.05f))
@@ -537,7 +543,7 @@ hz_internal void wc_settings_screen(WcGame *g, f32 viewport_h) {
 
 // ---- inventory ----
 
-hz_internal void wc_inventory_screen(WcGame *g) {
+hz_internal void wc_creative_inventory(WcGame *g) {
   const WcUiProfile *th = &g->theme;
   HzUIElementDesc sd4 = wc_screen_desc(g, ui_id("InventoryScreen"));
   ui_element_of(&sd4) {
@@ -577,7 +583,7 @@ hz_internal void wc_inventory_screen(WcGame *g) {
               g->cursor = OS_CURSOR_HAND;
             }
             if (a.clicked) {
-              g->hotbar[g->selected] = id;
+              g->inv.slots[g->selected] = (WcSlot){id, 1};
               wc_game_toast(g, wc_block_label[id]);
             }
             ui_element({.layout = {.sizing = {.width = ui_sizing_fixed(icon), .height = ui_sizing_fixed(icon)}},
@@ -720,6 +726,156 @@ hz_internal void wc_sky_screen(WcGame *g) {
   wc_dial_interact(g);
 }
 
+// one slot of the survival inventory: click picks up / places, right click halves / places one, shift moves
+hz_internal void wc_inv_cell(WcGame *g, u32 slot, f32 cell, f32 icon) {
+  const WcUiProfile *th = &g->theme;
+  const WcSlot *s = &g->inv.slots[slot];
+  b32 sel = slot == g->selected && slot < WC_HOTBAR_SLOTS;
+  ui_element({.id = ui_idi("InvSlot", slot),
+              .layout = {.sizing = {.width = ui_sizing_fixed(cell), .height = ui_sizing_fixed(cell)},
+                         .layout_direction = UI_STACK,
+                         .child_alignment = {.x = UI_ALIGN_X_CENTER, .y = UI_ALIGN_Y_CENTER}},
+              .background_color = WC_C(sel ? th->slot_selected_bg : th->slot_bg),
+              .corner_radius = ui_corner_radius(th->slot_radius),
+              .border = {.color = WC_C(sel ? th->slot_selected_border : th->slot_border),
+                         .width = ui_border_outside(th->slot_border_width)}}) {
+    UIInteract a = ui_interact(&g->input);
+    if (a.hovered) g->cursor = OS_CURSOR_HAND;
+    b32 shift = g->input.buttons[KEY_LEFT_SHIFT].is_pressed || g->input.buttons[KEY_RIGHT_SHIFT].is_pressed;
+    // button edges only, one action per click: a trackpad's two-finger click must not repeat
+    if (a.hovered && g->inv_click_cd <= 0) {
+      b32 left = g->input.buttons[MOUSE_LEFT].pressed_this_frame, right = g->input.buttons[MOUSE_RIGHT].pressed_this_frame;
+      if (left || right) {
+        wc_inv_click(&g->inv, slot, !left && right, shift);
+        g->inv_click_cd = WC_INV_CLICK_COOLDOWN;
+      }
+    }
+    if (s->item != B_AIR && s->count > 0) {
+      ui_element({.layout = {.sizing = {.width = ui_sizing_fixed(icon), .height = ui_sizing_fixed(icon)}},
+                  .image = {.texture = g->icons[s->item]},
+                  .aspect_ratio = {1.0f}}) {}
+      if (s->count > 1) {
+        ui_element({.floating = {.attach_to = UI_ATTACH_TO_PARENT,
+                                 .attach_points = {.element = UI_ATTACH_POINT_RIGHT_BOTTOM,
+                                                   .parent = UI_ATTACH_POINT_RIGHT_BOTTOM},
+                                 .offset = {-4, -2},
+                                 .pointer_capture_mode = UI_POINTER_CAPTURE_MODE_PASSTHROUGH}}) {
+          Allocator ca = wc_frame_alloc();
+          ui_text(wc_uistr(str_format(&ca, "%", fmt_u32(s->count))),
+                  ui_text_config({.fontSize = 12, .weight = UI_FONT_BOLD, .textColor = WC_C_TEXT,
+                                  .outlineColor = WC_C(th->text_outline), .outlineWidth = th->text_outline_width}));
+        }
+      }
+    }
+  }
+}
+
+// the recipe list beside the bag: click crafts once, shift+click crafts as many as the bag allows
+hz_internal void wc_craft_list(WcGame *g, f32 icon) {
+  const WcUiProfile *th = &g->theme;
+  f32 small = icon * 0.7f;
+  ui_element({.layout = {.sizing = {.width = ui_sizing_fixed(250)}, .layout_direction = UI_TOP_TO_BOTTOM, .child_gap = 6}}) {
+    ui_text(ui_string("Crafting"), ui_text_config({.fontSize = 16, .weight = UI_FONT_BOLD, .textColor = WC_C_TEXT}));
+    if (g->craft.count == 0) wc_muted(th, "No recipes loaded.", 13);
+    for (u32 i = 0; i < g->craft.count; i++) {
+      const WcRecipeRt *r = &g->craft.items[i];
+      b32 can = wc_craft_can(g, i);
+      ui_element({.id = ui_idi("CraftRow", i),
+                  .layout = {.sizing = {.width = ui_sizing_grow(0)}, .child_gap = 6, .padding = ui_padding_all(6),
+                             .child_alignment = {.y = UI_ALIGN_Y_CENTER}},
+                  .background_color = WC_C(th->slot_bg),
+                  .corner_radius = ui_corner_radius(th->slot_radius),
+                  .border = {.color = WC_C(th->slot_border), .width = ui_border_outside(1)},
+                  .opacity = opt_some(f32, can ? 1.0f : 0.4f)}) {
+        UIInteract a = ui_interact(&g->input);
+        if (a.hovered && can) g->cursor = OS_CURSOR_HAND;
+        if (a.clicked && g->inv_click_cd <= 0) {
+          g->inv_click_cd = WC_INV_CLICK_COOLDOWN;
+          b32 shift = g->input.buttons[KEY_LEFT_SHIFT].is_pressed || g->input.buttons[KEY_RIGHT_SHIFT].is_pressed;
+          for (u32 n = 0; n < (shift ? WC_STACK_MAX : 1u) && wc_craft_make(g, i); n++) {}
+        }
+        Allocator ca = wc_frame_alloc();
+        for (u32 k = 0; k < WC_RECIPE_INPUTS; k++) {
+          if (!r->in[k].item) continue;
+          ui_element({.layout = {.sizing = {.width = ui_sizing_fixed(small), .height = ui_sizing_fixed(small)}},
+                      .image = {.texture = g->icons[r->in[k].item]}, .aspect_ratio = {1.0f}}) {}
+          ui_text(wc_uistr(str_format(&ca, "%", fmt_u32(r->in[k].count))),
+                  ui_text_config({.fontSize = 12, .textColor = WC_C_MUTED}));
+        }
+        ui_text(ui_string("\xe2\x86\x92"), ui_text_config({.fontSize = 14, .textColor = WC_C_MUTED}));
+        ui_element({.layout = {.sizing = {.width = ui_sizing_fixed(icon * 0.85f), .height = ui_sizing_fixed(icon * 0.85f)}},
+                    .image = {.texture = g->icons[r->out]}, .aspect_ratio = {1.0f}}) {}
+        ui_text(wc_uistr(str_format(&ca, "%", fmt_u32(r->out_count))),
+                ui_text_config({.fontSize = 13, .weight = UI_FONT_BOLD, .textColor = WC_C_TEXT}));
+      }
+    }
+  }
+}
+
+// survival: 27 backpack slots over the 9 hotbar slots, the carried stack follows the pointer
+hz_internal void wc_survival_inventory(WcGame *g) {
+  const WcUiProfile *th = &g->theme;
+  HzUIElementDesc sd = wc_screen_desc(g, ui_id("InventoryScreen"));
+  ui_element_of(&sd) {
+    b32 compact = (f32)g->ui->canvas_height < WC_COMPACT_H;
+    f32 cell = compact ? 40.0f : WC_INV_CELL, gap = compact ? 4.0f : WC_INV_GAP, icon = cell * 0.78f;
+    HzUIElementDesc pd = wc_panel_desc(th, ui_id("InventoryPanel"), 0);
+    if (compact) pd.layout.padding = (HzUIPadding){.left = 20, .right = 20, .top = 14, .bottom = 14};
+    ui_element_of(&pd) {
+      wc_title(th, "Inventory", compact ? 22 : 28);
+      wc_muted(th, g->touch_mode ? "Tap a stack to pick it up, tap a slot to put it down."
+                             : "Click to pick up or put down \xc2\xb7 right click: half / one \xc2\xb7 Shift+click: move",
+               14);
+      ui_element({.layout = {.child_gap = 28}}) {
+        ui_element({.layout = {.layout_direction = UI_TOP_TO_BOTTOM}}) {
+          for (u32 row = 0; row < 4; row++) {
+            // backpack rows first, the hotbar row last with a gap above it
+            u32 first = row < 3 ? WC_HOTBAR_SLOTS + row * 9 : 0;
+            ui_element({.layout = {.child_gap = (u16)gap, .margin = {.top = row == 0 ? (u16)(compact ? 6 : 12) : row == 3 ? 14 : (u16)gap}}}) {
+              for (u32 c = 0; c < 9; c++) wc_inv_cell(g, first + c, cell, icon);
+            }
+          }
+        }
+        wc_craft_list(g, icon);
+      }
+      if (g->touch_mode) {
+        ui_element({.layout = {.sizing = {.width = ui_sizing_grow(0)}, .margin = {.top = 8}}}) {
+          if (wc_button(g, ui_id("InventoryDoneBtn"), "Done", WC_BTN_INVENTORY_DONE, true, true)) wc_game_lock(g);
+        }
+      }
+    }
+  }
+  const WcSlot *h = &g->inv.held;
+  if (h->item != B_AIR && h->count > 0) {
+    f32 hs = ((f32)g->ui->canvas_height < WC_COMPACT_H ? 40.0f : WC_INV_CELL) * 0.78f;
+    ui_element({.id = ui_id("InvHeld"),
+                .floating = {.attach_to = UI_ATTACH_TO_ROOT,
+                             .offset = {g->input.mouse_pos.x - hs * 0.5f, g->input.mouse_pos.y - hs * 0.5f},
+                             .z_index = 30,
+                             .pointer_capture_mode = UI_POINTER_CAPTURE_MODE_PASSTHROUGH},
+                .layout = {.sizing = {.width = ui_sizing_fixed(hs), .height = ui_sizing_fixed(hs)}},
+                .image = {.texture = g->icons[h->item]},
+                .aspect_ratio = {1.0f}}) {
+      if (h->count > 1) {
+        ui_element({.floating = {.attach_to = UI_ATTACH_TO_PARENT,
+                                 .attach_points = {.element = UI_ATTACH_POINT_RIGHT_BOTTOM,
+                                                   .parent = UI_ATTACH_POINT_RIGHT_BOTTOM},
+                                 .pointer_capture_mode = UI_POINTER_CAPTURE_MODE_PASSTHROUGH}}) {
+          Allocator ca = wc_frame_alloc();
+          ui_text(wc_uistr(str_format(&ca, "%", fmt_u32(h->count))),
+                  ui_text_config({.fontSize = 13, .weight = UI_FONT_BOLD, .textColor = WC_C_TEXT,
+                                  .outlineColor = WC_C(th->text_outline), .outlineWidth = th->text_outline_width}));
+        }
+      }
+    }
+  }
+}
+
+hz_internal void wc_inventory_screen(WcGame *g) {
+  if (g->survival) wc_survival_inventory(g);
+  else wc_creative_inventory(g);
+}
+
 hz_internal void wc_error_screen(WcGame *g) {
   const WcUiProfile *th = &g->theme;
   HzUIElementDesc sd5 = wc_screen_desc(g, ui_id("ErrorScreen"));
@@ -816,7 +972,8 @@ hz_internal void wc_rotate_prompt(WcGame *g) {
   }
 }
 
-hz_internal void wc_hud(WcGame *g) {
+// split per section and kept out of line so each UI macro expansion gets its own stack frame
+hz_noinline hz_internal void wc_hud_hotbar(WcGame *g) {
   const WcUiProfile *th = &g->theme;
   // hotbar
   ui_element({.id = ui_id("Hotbar"),
@@ -841,23 +998,23 @@ hz_internal void wc_hud(WcGame *g) {
                   .border = {.color = WC_C(sel ? th->slot_selected_border : th->slot_border),
                              .width = ui_border_outside(th->slot_border_width)},
                   .shadow = sel ? (HzUIShadow){.color = {255, 255, 255, 64}, .blur = 12} : (HzUIShadow){0}}) {
-        if (g->hotbar[i] != B_AIR)
+        if (g->inv.slots[i].item != B_AIR)
           ui_element({.layout = {.sizing = {.width = ui_sizing_fixed(th->slot_size * 0.8f),
                                             .height = ui_sizing_fixed(th->slot_size * 0.8f)}},
-                      .image = {.texture = g->icons[g->hotbar[i]]},
+                      .image = {.texture = g->icons[g->inv.slots[i].item]},
                       .aspect_ratio = {1.0f}}) {}
         ui_element({.floating = {.attach_to = UI_ATTACH_TO_PARENT, .offset = {4, 1}}}) {
           Allocator fa = wc_frame_alloc();
           ui_text(wc_uistr(str_format(&fa, "%", fmt_u32(i + 1))),
                   ui_text_config({.fontSize = 10, .textColor = {255, 255, 255, 140}}));
         }
-        if (g->survival && g->hotbar[i] != B_AIR) {
+        if (g->survival && g->inv.slots[i].item != B_AIR) {
           ui_element({.floating = {.attach_to = UI_ATTACH_TO_PARENT,
                                    .attach_points = {.element = UI_ATTACH_POINT_RIGHT_BOTTOM,
                                                      .parent = UI_ATTACH_POINT_RIGHT_BOTTOM},
                                    .offset = {-4, -2}}}) {
             Allocator ca = wc_frame_alloc();
-            ui_text(wc_uistr(str_format(&ca, "%", fmt_u32(g->gathered[g->hotbar[i]]))),
+            ui_text(wc_uistr(str_format(&ca, "%", fmt_u32(g->inv.slots[i].count))),
                     ui_text_config({.fontSize = 12, .weight = UI_FONT_BOLD, .textColor = WC_C_TEXT,
                                     .outlineColor = WC_C(th->text_outline), .outlineWidth = th->text_outline_width}));
           }
@@ -875,6 +1032,28 @@ hz_internal void wc_hud(WcGame *g) {
         ui_text(ui_string("\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2"),
                 ui_text_config({.fontSize = 18, .weight = UI_FONT_BOLD, .textColor = WC_C_TEXT}));
       }
+    }
+  }
+}
+
+hz_noinline hz_internal void wc_hud_vitals(WcGame *g) {
+  const WcUiProfile *th = &g->theme;
+  // mining progress under the crosshair
+  if (g->mine_frac > 0.01f && g->mode == WC_MODE_PLAYING) {
+    ui_element({.id = ui_id("MineBar"),
+                .floating = {.attach_to = UI_ATTACH_TO_ROOT,
+                             .attach_points = {.element = UI_ATTACH_POINT_CENTER_CENTER,
+                                               .parent = UI_ATTACH_POINT_CENTER_CENTER},
+                             .offset = {0, 26},
+                             .z_index = 5,
+                             .pointer_capture_mode = UI_POINTER_CAPTURE_MODE_PASSTHROUGH},
+                .layout = {.sizing = {.width = ui_sizing_fixed(44), .height = ui_sizing_fixed(5)}},
+                .background_color = WC_C(th->hp_back),
+                .corner_radius = ui_corner_radius(3),
+                .border = {.color = WC_C(th->hp_border), .width = ui_border_outside(1)}}) {
+      ui_element({.layout = {.sizing = {.width = ui_sizing_fixed(44 * g->mine_frac), .height = ui_sizing_fixed(5)}},
+                  .background_color = WC_C_ACCENT,
+                  .corner_radius = ui_corner_radius(3)}) {}
     }
   }
   // health bar above the hotbar, and a red flash while hurt
@@ -905,6 +1084,10 @@ hz_internal void wc_hud(WcGame *g) {
                                        (f32)th->hurt_flash.a * g->hurt_flash}}) {}
     }
   }
+}
+
+hz_noinline hz_internal void wc_hud_overlays(WcGame *g) {
+  const WcUiProfile *th = &g->theme;
   // toast above the hotbar
   b32 visible = g->toast[0] != 0 && g->toast_t < 1.6f;
   f32 t = ui_spring(g->ui, ui_id("ToastT"), visible ? 1.0f : 0.0f);
@@ -933,6 +1116,12 @@ hz_internal void wc_hud(WcGame *g) {
                                                       .wrapMode = UI_TEXT_WRAP_NEWLINES}));
     }
   }
+}
+
+hz_internal void wc_hud(WcGame *g) {
+  wc_hud_hotbar(g);
+  wc_hud_vitals(g);
+  wc_hud_overlays(g);
   // the stick and buttons only mean something in play
   if (g->touch_mode) {
     if (g->mode == WC_MODE_PLAYING) wc_touch_hud(g);

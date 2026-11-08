@@ -4,6 +4,7 @@
 #include "webcraft/wc_render.h"
 #include "webcraft/wc_settings.h"
 #include "webcraft/wc_theme.h"
+#include "webcraft/wc_content.h"
 #include "lib/random.h"
 #include "audio.h"
 #include "assets/assets.h"
@@ -87,12 +88,93 @@ typedef struct {
   WcRayHit target; // the block under the breaking finger
 } WcTouch;
 
+// ---- inventory: 9 hotbar + 27 backpack slots, stacks of up to 64 ----
+
+#define WC_INV_SLOTS 36
+#define WC_STACK_MAX 64
+
+// item is a block id for now; 0 is empty
+typedef struct {
+  u16 item, count;
+} WcSlot;
+
+typedef struct {
+  WcSlot slots[WC_INV_SLOTS]; // 0..8 the hotbar
+  WcSlot held;                // the stack on the cursor while the inventory is open
+} WcInventory;
+
+void wc_inv_clear(WcInventory *inv);
+// creative: the default blocks in the hotbar, count 1 (never spent)
+void wc_inv_creative_hotbar(WcInventory *inv);
+// how many more of item fit
+u32 wc_inv_room(const WcInventory *inv, u16 item);
+// adds count of item; returns what did not fit
+u32 wc_inv_add(WcInventory *inv, u16 item, u32 count);
+u32 wc_inv_count(const WcInventory *inv, u16 item);
+// removes count of item over the slots; false when short
+b32 wc_inv_take(WcInventory *inv, u16 item, u32 count);
+b32 wc_inv_take_one(WcInventory *inv, u32 slot);
+// minecraft's slot click: pick up, place, merge, swap; right takes half / places one; shift moves hotbar <-> backpack
+void wc_inv_click(WcInventory *inv, u32 slot, b32 right, b32 shift);
+void wc_inv_return_held(WcInventory *inv);
+// what breaking a block puts in the bag: 0 for nothing
+u16 wc_block_drop(u8 id);
+// seconds to break a block by hand in survival (0 = at once)
+f32 wc_block_hardness(u8 id);
+
+// ---- the saved world (os_store, parts of 15 KB) ----
+
+#define WC_SAVE_BUF (4u * 1024u * 1024u)
+#define WC_SAVE_PART 15360u
+#define WC_SAVE_INFLIGHT 4
+
+typedef enum {
+  WC_SAVE_IDLE,
+  WC_SAVE_WRITING,
+  WC_SAVE_READING_HEAD,
+  WC_SAVE_READING_PARTS,
+} WcSaveState;
+
+typedef struct {
+  u8 *buf;
+  WcSaveState state;
+  u32 size, parts, next, done;
+  OsStoreOp *ops[WC_SAVE_INFLIGHT];
+  u32 op_part[WC_SAVE_INFLIGHT];
+  b32 exists;           // a valid save is on disk
+  b32 loaded;           // buf holds a verified save not yet applied
+  b32 probe_started;
+  b32 apply_when_ready; // the test command wc_loadsave
+  b32 from_save;        // the running world came from the save
+  u32 rev_saved;        // edit revision at the last save
+  WcSlot snap[WC_INV_SLOTS];
+  WcV3d pos_saved;
+  f32 timer;
+  b32 was_playing;
+  f32 f4_confirm_t;     // a second F4 inside this window replaces the saved world
+} WcSave;
+
+// ---- crafting ----
+
+#define WC_MAX_RECIPES 32
+#define WC_RECIPE_INPUTS 3
+
+typedef struct {
+  u16 out, out_count;
+  WcSlot in[WC_RECIPE_INPUTS]; // item 0: unused
+} WcRecipeRt;
+
+typedef struct {
+  HzHandleT(WcRecipeAsset) asset;
+  WcRecipeRt items[WC_MAX_RECIPES];
+  u32 count;
+  b32 resolved;
+} WcCraft;
+
 // ---- survival: night enemies (the Gloom) and the player's health ----
 
 #define WC_MAX_MOBS 8
 #define WC_MOB_HEIGHT 1.8
-#define WC_MOB_HEALTH 10.0f
-#define WC_MOB_DAMAGE 3.0f
 #define WC_PLAYER_MAX_HEALTH 20.0f
 #define WC_ATTACK_REACH 3.5f
 #define WC_ATTACK_DAMAGE 4.0f
@@ -101,8 +183,9 @@ typedef struct {
 typedef struct {
   WcV3d pos;
   v3 vel;
-  f32 yaw, health, hurt_t, attack_cd, walk;
-  b32 on_ground;
+  f32 yaw, health, hurt_t, attack_cd, walk, windup_t, wander_t;
+  v3 wander_dir;
+  b32 on_ground, wander_idle;
 } WcMob;
 
 typedef struct {
@@ -110,10 +193,15 @@ typedef struct {
   u32 count;
   f32 spawn_t;
   Random rng;
+  WcMobDef def;                         // the loaded tuning
+  f32 damage_scale, health_scale, speed_scale; // difficulty
+  u32 max_count;
+  b32 spawn_off; // test tool: no natural spawns
 } WcMobs;
 
 void wc_mobs_init(WcMobs *m, Allocator *alloc, u64 seed);
 void wc_mobs_clear(WcMobs *m);
+void wc_mobdef_defaults(WcMobDef *d);
 b32 wc_mobs_spawn_at(WcMobs *m, WcV3d pos);
 // night spawns, chase and melee; daylight burns them. damage and knock accumulate what hit the player
 void wc_mobs_update(WcMobs *m, f32 dt, const WcWorld *w, WcV3d player, b32 night, f32 *damage, v3 *knock);
@@ -121,6 +209,26 @@ void wc_mobs_update(WcMobs *m, f32 dt, const WcWorld *w, WcV3d player, b32 night
 i32 wc_mobs_raycast(const WcMobs *m, WcV3d o, v3 d, f32 max_dist, f32 *dist_out);
 // true when the hit killed it
 b32 wc_mobs_hit(WcMobs *m, u32 i, f32 damage, v3 knock);
+
+// ---- drops: the bag left where the player died ----
+
+#define WC_MAX_DROPS 8
+#define WC_DROP_LIFE 300.0f   // seconds before a drop disappears
+#define WC_DROP_PICKUP 1.6    // blocks
+
+typedef struct {
+  b32 active;
+  WcV3d pos;
+  f32 life;
+  WcSlot slots[WC_INV_SLOTS];
+} WcDrop;
+
+typedef struct {
+  WcDrop items[WC_MAX_DROPS];
+} WcDrops;
+
+// drops the bag's stacks at pos (the oldest drop makes room); the bag itself is left to the caller
+void wc_drops_add(WcDrops *d, WcV3d pos, const WcInventory *inv);
 
 // ---- dynamic entities: held item, block-break particles, fireflies ----
 
@@ -156,6 +264,8 @@ typedef struct {
   i32 last_item;
   Random rng;
   const WcMobs *mobs; // drawn with the particles
+  const WcDrops *drops;
+  f32 time_drops;
 } WcEntities;
 
 void wc_entities_init(WcEntities *e, Allocator *alloc, u64 seed);
@@ -262,7 +372,7 @@ typedef struct {
 #define WC_PERF_SAMPLES 150
 #define WC_TOAST_MAX 96
 #define WC_SETTINGS_SLIDERS 9
-#define WC_SETTINGS_DROPDOWNS 4
+#define WC_SETTINGS_DROPDOWNS 5
 #define WC_UI_BUTTONS 24
 
 typedef enum {
@@ -282,6 +392,7 @@ typedef enum {
   WC_DROPDOWN_SHADOW_RES,
   WC_DROPDOWN_CLOUDS,
   WC_DROPDOWN_WEATHER,
+  WC_DROPDOWN_DIFFICULTY,
 } WcDropdownId;
 
 typedef struct {
@@ -298,6 +409,7 @@ typedef struct {
   WcRenderer renderer;
   WcEntities ents;
   WcMobs mobs;
+  WcDrops drops;
   WcAudio audio;
   GpuTexture *icons; // per block id
   u8 *icon_pixels;   // app_init only: rasterised icons awaiting upload, on main's temp arena
@@ -313,13 +425,20 @@ typedef struct {
   WcBoot boot;
   WcMode settings_return;
   f32 day_time, time_scale, elapsed;
-  u8 *hotbar;
+  WcInventory inv;
+  WcCraft craft;
+  WcSave save;
+  HzHandleT(WcMobAsset) mob_asset;
+  b32 mob_def_loaded;
   u32 selected;
   WcRayHit target;
   f32 break_cd, place_cd, attack_cd;
+  i32 mine_x, mine_y, mine_z;
+  f32 mine_progress; // seconds of mining on the targeted block
+  f32 mine_frac;     // 0..1 of its hardness: the crosshair bar
+  f32 inv_click_cd;  // the inventory's right click and the crafting list cannot repeat faster than this
   f32 health, hurt_flash, regen_t;
-  b32 survival; // placing spends gathered blocks; off is the old creative mode
-  u32 *gathered; // per block id: blocks the player has broken and not yet placed
+  b32 survival; // placing spends the bag's blocks; off is the creative mode
   // ui theme: the active device class's profile, from assets/ui_theme.hzt once loaded
   WcUiProfile theme;
   HzHandleT(WcUiThemeAsset) theme_asset;
@@ -378,11 +497,26 @@ typedef struct {
   u32 forced_seed;
 } WcGame;
 
+// difficulty scales and the mobs.hzt definition, once per frame
+void wc_mobs_tune(WcGame *g);
+void wc_save_init(WcGame *g);
+void wc_save_poll(WcGame *g);
+void wc_save_update(WcGame *g, f32 dt);
+void wc_save_begin_load(WcGame *g, b32 apply);
+b32 wc_save_now(WcGame *g);
+// sets the world, the player, the bag and the drops from a verified save and starts the world
+void wc_game_apply_save(WcGame *g, WcSaveData *sd);
+void wc_craft_init(WcGame *g);
+void wc_craft_update(WcGame *g);
+// ingredients in the bag and room for the result
+b32 wc_craft_can(const WcGame *g, u32 i);
+b32 wc_craft_make(WcGame *g, u32 i);
 void wc_theme_init(WcGame *g);
 void wc_theme_update(WcGame *g);
 void wc_game_toast(WcGame *g, const char *text);
 void wc_game_apply_settings(WcGame *g);
 void wc_game_new_world(WcGame *g);
+void wc_game_reset_inventory(WcGame *g);
 // switches survival / creative and starts a fresh world on the title screen
 void wc_game_set_survival(WcGame *g, b32 survival);
 void wc_break_block(WcGame *g, WcRayHit h);

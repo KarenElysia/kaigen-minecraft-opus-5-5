@@ -528,6 +528,7 @@ typedef struct {
   u32 chunk_count, chunk_cap;
   u32 *table; // open addressing: chunk key -> index + 1
   u32 table_cap;
+  u32 revision; // bumped on every recorded edit: the save's change detector
 } WcEditStore;
 
 void wc_edits_init(WcEditStore *s);

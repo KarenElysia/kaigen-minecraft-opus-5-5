@@ -182,6 +182,20 @@ hz_internal void wc_ebox(WcEntities *e, v3 base, f32 yaw, v3 c, v3 sz, u8 block,
   }
 }
 
+// a dropped bag: a spinning, bobbing crate where the player fell
+hz_internal void wc_build_drops(WcEntities *e, const WcWorld *w, WcV3d cam) {
+  for (u32 i = 0; i < WC_MAX_DROPS; i++) {
+    const WcDrop *d = &e->drops->items[i];
+    if (!d->active) continue;
+    f32 sky, blk;
+    wc_light_at(w, (WcV3d){d->pos.x, d->pos.y + 0.5, d->pos.z}, &sky, &blk);
+    f32 bob = 0.35f + m_sinf(e->time * 2.0f + (f32)i) * 0.08f;
+    v3 base = {(f32)(d->pos.x - cam.x), (f32)(d->pos.y - cam.y), (f32)(d->pos.z - cam.z)};
+    wc_ebox(e, base, e->time * 1.2f, (v3){0, bob, 0}, (v3){0.45f, 0.45f, 0.45f}, B_OAK_PLANKS, sky, m_maxf(blk, 0.4f),
+            (v3){1.0f, 0.85f, 0.5f});
+  }
+}
+
 // the Gloom: a dark humanoid with glowing eyes; limbs swing with the walk distance
 hz_internal void wc_build_mobs(WcEntities *e, const WcWorld *w, WcV3d cam) {
   for (u32 i = 0; i < e->mobs->count; i++) {
@@ -210,6 +224,7 @@ WcEntityGeometry wc_entities_build(WcEntities *e, const WcWorld *w, WcV3d cam, f
   e->vert_count = 0;
   // mobs first: the vertex budget runs out on particles, never on enemies
   if (e->mobs) wc_build_mobs(e, w, cam);
+  if (e->drops) wc_build_drops(e, w, cam);
   // particles: small axis-aligned cubes
   for (u32 i = 0; i < e->particle_count; i++) {
     const WcParticle *q = &e->particles[i];

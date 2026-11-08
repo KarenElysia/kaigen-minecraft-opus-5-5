@@ -22,6 +22,13 @@ typedef enum {
   WC_WEATHER_SNOW,
 } WcWeatherMode;
 
+HZ_REFLECT()
+typedef enum {
+  WC_DIFFICULTY_EASY,
+  WC_DIFFICULTY_NORMAL,
+  WC_DIFFICULTY_HARD,
+} WcDifficulty;
+
 // every user-facing option
 HZ_REFLECT()
 typedef struct WcSettings {
@@ -43,6 +50,7 @@ typedef struct WcSettings {
   f32 day_length;
   f32 cloud_coverage;
   WcWeatherMode weather;
+  WcDifficulty difficulty;
   f32 volume;
 } WcSettings;
 

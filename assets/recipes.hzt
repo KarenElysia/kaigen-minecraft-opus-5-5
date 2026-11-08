@@ -1,0 +1,58 @@
+type WcRecipeAsset
+version 1
+---
+recipes 6
+  out "Oak Planks"
+  out_count 4
+  a "Oak Log"
+  a_count 1
+  b "-"
+  b_count 0
+  c "-"
+  c_count 0
+
+  out "Stone Bricks"
+  out_count 4
+  a "Stone"
+  a_count 4
+  b "-"
+  b_count 0
+  c "-"
+  c_count 0
+
+  out "Glass"
+  out_count 2
+  a "Sand"
+  a_count 2
+  b "-"
+  b_count 0
+  c "-"
+  c_count 0
+
+  out "Sandstone"
+  out_count 1
+  a "Sand"
+  a_count 4
+  b "-"
+  b_count 0
+  c "-"
+  c_count 0
+
+  out "Torch"
+  out_count 4
+  a "Oak Planks"
+  a_count 1
+  b "Coal Ore"
+  b_count 1
+  c "-"
+  c_count 0
+
+  out "Stone"
+  out_count 1
+  a "Cobblestone"
+  a_count 1
+  b "-"
+  b_count 0
+  c "-"
+  c_count 0
+

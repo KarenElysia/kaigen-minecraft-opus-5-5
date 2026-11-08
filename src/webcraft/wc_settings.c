@@ -57,7 +57,7 @@ void wc_settings_apply_preset(WcSettings *s, WcPreset preset) {
 
 void wc_settings_defaults(WcSettings *s) {
   *s = (WcSettings){.fov = 75, .sensitivity = 1, .bobbing = true, .day_length = 20, .cloud_coverage = 0.4f,
-                    .weather = WC_WEATHER_AUTO, .volume = 0.6f};
+                    .weather = WC_WEATHER_AUTO, .difficulty = WC_DIFFICULTY_NORMAL, .volume = 0.6f};
   wc_settings_apply_preset(s, WC_PRESET_HIGH);
 }
 

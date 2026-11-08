@@ -170,6 +170,18 @@ void wc_player_update(WcPlayer *p, f32 dt, const WcPlayerInput *in, const WcWorl
     v->y -= WC_GRAVITY * 0.25f * dt;
     v->y *= m_expf(-2.5f * dt);
     if (in->jump) v->y += (3.2f - v->y) * (1 - m_expf(-6 * dt));
+    // pressing into a bank while swimming up: hop just high enough to stand on the first free step above
+    if (in->jump && (wx != 0 || wz != 0)) {
+      f64 ax = p->pos.x + wx * 0.45, az = p->pos.z + wz * 0.45;
+      if (wc_collides(w, ax, p->pos.y + 0.05, az)) {
+        for (f64 y = p->pos.y + 0.25; y <= p->pos.y + 2.4; y += 0.25) {
+          if (wc_collides(w, ax, y, az)) continue;
+          f32 need = m_sqrtf(2.0f * WC_GRAVITY * (f32)(y - p->pos.y + 0.2)) * 1.15f;
+          v->y = m_maxf(v->y, m_minf(need, 12.0f));
+          break;
+        }
+      }
+    }
     if (v->y < -4) v->y = -4;
   } else {
     v->y -= WC_GRAVITY * dt;
