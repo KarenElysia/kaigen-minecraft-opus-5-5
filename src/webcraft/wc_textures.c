@@ -555,6 +555,40 @@ hz_internal const WcFlame WC_TORCH_FLAME[] = {
     {8, 5, {255, 230, 140}, 1}, {7, 7, {255, 170, 60}, 0.8}, {8, 7, {230, 130, 40}, 0.7},
 };
 
+// one crack arm: a wandering line whose pixels are born in step order; shows those born by `limit`
+hz_internal void wc_crack_walk(WcTex *t, f64 x, f64 y, f64 ang, i32 steps, f64 birth0, f64 limit, u32 seed, i32 depth) {
+  for (i32 s = 0; s < steps; s++) {
+    f64 birth = birth0 + s * 0.075;
+    i32 px = wc_tround(x), py = wc_tround(y);
+    if (birth <= limit && px >= 0 && px < WC_TN && py >= 0 && py < WC_TN) {
+      wc_tset(t, px, py, wc_rgb(24, 20, 18), 255);
+      t->h[py * WC_TN + px] = 0.1;
+    }
+    ang += (wc_hash2(s, (i32)seed, seed + 7u) - 0.5) * 0.9;
+    x += m_cos(ang);
+    y += m_sin(ang);
+    if (depth == 0 && s >= 3 && s % 4 == 3 && wc_hash2(s, (i32)seed, seed + 13u) > 0.45) {
+      f64 side = wc_hash2(s, (i32)seed, seed + 19u) > 0.5 ? 0.9 : -0.9;
+      wc_crack_walk(t, x, y, ang + side, 4, birth + 0.075, limit, seed + 31u, 1);
+    }
+  }
+}
+
+// the break overlay: a crack network grown from the centre; every stage is the same network, a little further along
+hz_internal void wc_crack(WcTex *t, i32 stage) {
+  t->cutout = true;
+  for (i32 i = 0; i < WC_TNN; i++) t->a[i] = 0;
+  f64 limit = (f64)(stage + 1) / WC_CRACK_STAGES;
+  const i32 arms = 7;
+  for (i32 arm = 0; arm < arms; arm++) {
+    // fixed seeds, not the layer's: all ten stages must draw the same network
+    u32 seed = 0xC4ACu + (u32)arm * 977u;
+    f64 ang = arm * (2 * M_PI / arms) + wc_hash2(arm, 0, 0xC4ACu) * 0.8;
+    i32 steps = 8 + (i32)(wc_hash2(arm, 1, 0xC4ACu) * 5);
+    wc_crack_walk(t, 7.5, 7.5, ang, steps, 0.04 + arm * 0.008, limit, seed, 0);
+  }
+}
+
 hz_internal void wc_generate_texture(WcTex *t, u32 layer) {
   switch (layer) {
   case T_STONE: wc_stone_base(t, wc_rgb(127, 127, 127), 1); break;
@@ -1251,16 +1285,16 @@ hz_internal void wc_generate_texture(WcTex *t, u32 layer) {
       }
     }
   } break;
-  case T_DESTROY:
-    t->cutout = true;
-    for (i32 y = 0; y < WC_TN; y++) {
-      for (i32 x = 0; x < WC_TN; x++) {
-        f64 n = m_abs(wc_tvn(t, x, y, 4, 1) - 0.5);
-        wc_tset(t, x, y, wc_rgb(30, 30, 30), n < 0.08 ? 200 : 0);
-        t->h[y * WC_TN + x] = 0.5;
-      }
-    }
-    break;
+  case T_CRACK0:
+  case T_CRACK1:
+  case T_CRACK2:
+  case T_CRACK3:
+  case T_CRACK4:
+  case T_CRACK5:
+  case T_CRACK6:
+  case T_CRACK7:
+  case T_CRACK8:
+  case T_CRACK9: wc_crack(t, (i32)(layer - T_CRACK0)); break;
   default:
     for (i32 i = 0; i < WC_TNN; i++) {
       b32 odd = ((i % WC_TN) + (i / WC_TN)) % 2;

@@ -36,6 +36,7 @@ void wc_entities_init(WcEntities *e, Allocator *alloc, u64 seed) {
   e->fireflies = ALLOC_ARRAY(alloc, WcFirefly, WC_MAX_FIREFLIES);
   e->verts = ALLOC_ARRAY(alloc, f32, WC_ENTITY_MAX_VERTS * WC_ENTITY_STRIDE);
   e->swing_t = 1;
+  e->crack_stage = -1;
   e->equip = 1;
   e->last_item = -1;
   e->rng = random_create(seed);
@@ -182,6 +183,28 @@ hz_internal void wc_ebox(WcEntities *e, v3 base, f32 yaw, v3 c, v3 sz, u8 block,
   }
 }
 
+// the crack overlay: a box a hair larger than the block being mined, only on faces that are open to air
+hz_internal void wc_build_crack(WcEntities *e, const WcWorld *w, WcV3d cam) {
+  if (e->crack_stage < 0) return;
+  i32 bx = e->crack_x, by = e->crack_y, bz = e->crack_z;
+  if (wc_shape[wc_world_block(w, bx, by, bz)] != WC_SHAPE_CUBE) return;
+  static const i32 N[WC_EFACES][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+  const f32 grow = 0.003f;
+  u32 layer = T_CRACK0 + (u32)MIN(e->crack_stage, WC_CRACK_STAGES - 1);
+  for (u32 f = 0; f < WC_EFACES; f++) {
+    i32 nx = bx + N[f][0], ny = by + N[f][1], nz = bz + N[f][2];
+    if (wc_occludes[wc_world_block(w, nx, ny, nz)]) continue;
+    f32 sky, blk;
+    wc_light_at(w, (WcV3d){nx + 0.5, ny + 0.5, nz + 0.5}, &sky, &blk);
+    for (u32 k = 0; k < WC_ECORNERS; k++) {
+      const u8 *c = WC_ENT_CORNERS[f][k];
+      v3 p = {(f32)(bx - cam.x) + (c[0] ? 1 + grow : -grow), (f32)(by - cam.y) + (c[1] ? 1 + grow : -grow),
+              (f32)(bz - cam.z) + (c[2] ? 1 + grow : -grow)};
+      wc_evtx(e, p, WC_ENT_UV[k][0], WC_ENT_UV[k][1], layer, f, sky, blk, 1, (v3){1, 1, 1});
+    }
+  }
+}
+
 // a dropped bag: a spinning, bobbing crate where the player fell
 hz_internal void wc_build_drops(WcEntities *e, const WcWorld *w, WcV3d cam) {
   for (u32 i = 0; i < WC_MAX_DROPS; i++) {
@@ -225,6 +248,7 @@ WcEntityGeometry wc_entities_build(WcEntities *e, const WcWorld *w, WcV3d cam, f
   // mobs first: the vertex budget runs out on particles, never on enemies
   if (e->mobs) wc_build_mobs(e, w, cam);
   if (e->drops) wc_build_drops(e, w, cam);
+  wc_build_crack(e, w, cam);
   // particles: small axis-aligned cubes
   for (u32 i = 0; i < e->particle_count; i++) {
     const WcParticle *q = &e->particles[i];

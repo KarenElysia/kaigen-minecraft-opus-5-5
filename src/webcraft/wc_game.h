@@ -261,6 +261,8 @@ typedef struct {
   u32 hand_start;
   f32 time;
   f32 swing, swing_t, equip;
+  i32 crack_x, crack_y, crack_z;
+  i32 crack_stage; // 0..WC_CRACK_STAGES-1 on the block being mined, -1 for none
   i32 last_item;
   Random rng;
   const WcMobs *mobs; // drawn with the particles

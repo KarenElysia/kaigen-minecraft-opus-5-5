@@ -766,6 +766,10 @@ hz_internal void wc_game_render(WcGame *g, AppMemory *memory) {
   WcPlayer *p = &g->player;
   WcV3d cam = wc_player_camera(p, g->settings.bobbing);
   WcEntityGeometry ents = {.hand_rot = m4_identity()};
+  g->ents.crack_stage = g->mine_frac > 0 ? MIN((i32)(g->mine_frac * WC_CRACK_STAGES), WC_CRACK_STAGES - 1) : -1;
+  g->ents.crack_x = g->mine_x;
+  g->ents.crack_y = g->mine_y;
+  g->ents.crack_z = g->mine_z;
   if (g->world_created)
     ents = wc_entities_build(&g->ents, &g->world, cam, p->yaw, p->pitch, (u8)g->inv.slots[g->selected].item, p->bob,
                              g->settings.bobbing ? p->bob_amount : 0, !g->hide_hud && g->started);

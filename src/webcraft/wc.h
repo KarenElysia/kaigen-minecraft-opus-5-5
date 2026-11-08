@@ -157,7 +157,18 @@ enum {
   X(RED_SAND, "red_sand")                                                      \
   X(PACKED_ICE, "packed_ice")                                                  \
   X(COARSE_DIRT, "coarse_dirt")                                                \
-  X(DESTROY, "destroy")
+  X(CRACK0, "crack0")                                         \
+  X(CRACK1, "crack1")                                         \
+  X(CRACK2, "crack2")                                         \
+  X(CRACK3, "crack3")                                         \
+  X(CRACK4, "crack4")                                         \
+  X(CRACK5, "crack5")                                         \
+  X(CRACK6, "crack6")                                         \
+  X(CRACK7, "crack7")                                         \
+  X(CRACK8, "crack8")                                         \
+  X(CRACK9, "crack9")
+
+#define WC_CRACK_STAGES 10 // T_CRACK0..T_CRACK9: one overlay per tenth of a block's hardness
 
 typedef enum {
 #define WC_X(id, name) T_##id,
