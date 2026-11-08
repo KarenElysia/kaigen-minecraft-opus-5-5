@@ -307,6 +307,7 @@ typedef struct {
   HzHandleT(AudioSource) *brk;   // per material
   HzHandleT(AudioSource) *place; // per material
   HzHandleT(AudioSource) *step;  // per material
+  HzHandleT(AudioSource) *hit;   // per material: one tap while mining
   HzHandleT(AudioSource) splash;
   HzHandleT(AudioSource) rain;
   HzHandleT(AudioSource) *thunder; // WC_THUNDER_VARIANTS
@@ -324,6 +325,7 @@ WcMaterial wc_material_of(u8 id);
 void wc_audio_break(WcAudio *a, u8 id);
 void wc_audio_place(WcAudio *a, u8 id);
 void wc_audio_step(WcAudio *a, u8 id);
+void wc_audio_hit(WcAudio *a, u8 id);
 void wc_audio_splash(WcAudio *a);
 void wc_audio_thunder(WcAudio *a, f32 delay, f32 strength);
 
@@ -436,6 +438,7 @@ typedef struct {
   i32 mine_x, mine_y, mine_z;
   f32 mine_progress; // seconds of mining on the targeted block
   f32 mine_frac;     // 0..1 of its hardness: the crosshair bar
+  f32 mine_cd;       // seconds until the next tap (swing + sound) while mining
   f32 inv_click_cd;  // the inventory's right click and the crafting list cannot repeat faster than this
   f32 health, hurt_flash, regen_t;
   b32 survival; // placing spends the bag's blocks; off is the creative mode

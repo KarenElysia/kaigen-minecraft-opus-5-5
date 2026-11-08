@@ -362,6 +362,8 @@ force_inline b32 wc_pressed(const WcGame *g, App_InputButtonType k) { return g->
 
 hz_internal void wc_toggle_survival(WcGame *g);
 
+#define WC_MINE_INTERVAL 0.28f // matches the swing length so taps chain without a gap
+
 // holding the left button wears the targeted block down; looking elsewhere starts over
 hz_internal void wc_mine(WcGame *g, f32 dt) {
   const WcRayHit *t = &g->target;
@@ -369,7 +371,10 @@ hz_internal void wc_mine(WcGame *g, f32 dt) {
   b32 same = g->mine_progress > 0 && t->x == g->mine_x && t->y == g->mine_y && t->z == g->mine_z;
   if (!holding || !same) g->mine_progress = 0;
   g->mine_frac = 0;
-  if (!holding) return;
+  if (!holding) {
+    g->mine_cd = 0;
+    return;
+  }
   g->mine_x = t->x;
   g->mine_y = t->y;
   g->mine_z = t->z;
@@ -378,11 +383,17 @@ hz_internal void wc_mine(WcGame *g, f32 dt) {
   if (g->mine_progress >= need) {
     wc_break_block(g, *t);
     g->mine_progress = 0;
+    g->mine_cd = WC_MINE_INTERVAL;
     return;
   }
   g->mine_frac = g->mine_progress / need;
-  // a swing every half second shows the work and keeps the held block moving
-  if (m_fmodf(g->mine_progress, 0.5f) < dt) wc_entities_trigger_swing(&g->ents);
+  // the first tap lands on the press, then one per interval
+  g->mine_cd -= dt;
+  if (g->mine_cd <= 0) {
+    g->mine_cd = WC_MINE_INTERVAL;
+    wc_entities_trigger_swing(&g->ents);
+    wc_audio_hit(&g->audio, t->id);
+  }
 }
 
 hz_internal void wc_handle_input(WcGame *g, f32 dt) {

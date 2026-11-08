@@ -120,7 +120,7 @@ hz_internal HzHandleT(AudioSource) wc_make_source(WcAudio *a, const f32 *pcm, u3
   return src;
 }
 
-typedef enum { WC_SFX_BREAK, WC_SFX_PLACE, WC_SFX_STEP } WcSfxKind;
+typedef enum { WC_SFX_BREAK, WC_SFX_PLACE, WC_SFX_STEP, WC_SFX_HIT } WcSfxKind;
 
 hz_internal HzHandleT(AudioSource) wc_make_sfx(WcAudio *a, WcVoice v, WcSfxKind kind) {
   TempAllocator tmp = tctx_temp_allocator_begin(NULL);
@@ -133,6 +133,10 @@ hz_internal HzHandleT(AudioSource) wc_make_sfx(WcAudio *a, WcVoice v, WcSfxKind 
     wc_burst(buf, n, longer, 0.7f, 0.5f, &a->rng);
   } else if (kind == WC_SFX_PLACE) {
     wc_burst(buf, n, v, 0.8f, 0.8f, &a->rng);
+  } else if (kind == WC_SFX_HIT) {
+    WcVoice tap = v;
+    tap.dur *= 0.8f;
+    wc_burst(buf, n, tap, 0.9f, 0.75f, &a->rng);
   } else {
     WcVoice shorter = v;
     shorter.dur *= 0.7f;
@@ -203,10 +207,12 @@ void wc_audio_init(WcAudio *a, Allocator *alloc) {
   a->brk = ALLOC_ARRAY(alloc, HzHandleT(AudioSource), WC_MAT_COUNT);
   a->place = ALLOC_ARRAY(alloc, HzHandleT(AudioSource), WC_MAT_COUNT);
   a->step = ALLOC_ARRAY(alloc, HzHandleT(AudioSource), WC_MAT_COUNT);
+  a->hit = ALLOC_ARRAY(alloc, HzHandleT(AudioSource), WC_MAT_COUNT);
   for (u32 m = 0; m < WC_MAT_COUNT; m++) {
     a->brk[m] = wc_make_sfx(a, WC_VOICES[m], WC_SFX_BREAK);
     a->place[m] = wc_make_sfx(a, WC_VOICES[m], WC_SFX_PLACE);
     a->step[m] = wc_make_sfx(a, WC_VOICES[m], WC_SFX_STEP);
+    a->hit[m] = wc_make_sfx(a, WC_VOICES[m], WC_SFX_HIT);
   }
   WcVoice water = WC_VOICES[WC_MAT_WATER];
   {
@@ -234,6 +240,7 @@ force_inline f32 wc_arand(WcAudio *a, f32 lo, f32 hi) { return lo + random_f32(&
 void wc_audio_break(WcAudio *a, u8 id) { wc_play(a, a->brk[wc_material_of(id)], 1.0f, wc_arand(a, 0.85f, 1.15f)); }
 void wc_audio_place(WcAudio *a, u8 id) { wc_play(a, a->place[wc_material_of(id)], 1.0f, wc_arand(a, 0.875f, 1.125f)); }
 void wc_audio_step(WcAudio *a, u8 id) { wc_play(a, a->step[wc_material_of(id)], 1.0f, wc_arand(a, 0.857f, 1.143f)); }
+void wc_audio_hit(WcAudio *a, u8 id) { wc_play(a, a->hit[wc_material_of(id)], 0.8f, wc_arand(a, 0.9f, 1.1f)); }
 void wc_audio_splash(WcAudio *a) { wc_play(a, a->splash, 1.0f, wc_arand(a, 0.82f, 1.18f)); }
 
 void wc_audio_thunder(WcAudio *a, f32 delay, f32 strength) {

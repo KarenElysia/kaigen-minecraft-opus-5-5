@@ -259,14 +259,17 @@ WcEntityGeometry wc_entities_build(WcEntities *e, const WcWorld *w, WcV3d cam, f
   // held item, in camera orientation
   WcEntityGeometry out = {.hand_start = e->vert_count, .hand_rot = m4_identity()};
   m4 rot = m4_identity();
-  if (show_hand && item > 0) {
+  if (show_hand) {
     if ((i32)item != e->last_item) {
       e->equip = 0;
       e->last_item = item;
     }
     f32 sky, blk;
     wc_light_at(w, cam, &sky, &blk);
-    v3 tint = wc_entity_tint(item);
+    // an empty hand is an arm: a long wool box tinted skin colour, through the same block path
+    b32 arm = item == 0;
+    u8 shown = arm ? B_WHITE_WOOL : item;
+    v3 tint = arm ? (v3){1.0f, 0.66f, 0.48f} : wc_entity_tint(shown);
     rot = m4_rotate_y(rot, yaw);
     rot = m4_rotate_x(rot, pitch);
     f32 sw = e->swing, eq = 1 - e->equip;
@@ -276,13 +279,13 @@ WcEntityGeometry wc_entities_build(WcEntities *e, const WcWorld *w, WcV3d cam, f
                                   -0.82f - sw * 0.18f});
     rot = m4_rotate_x(rot, -sw * 0.9f);
     rot = m4_rotate_y(rot, sw * 0.35f);
-    b32 sprite = wc_shape[item] == WC_SHAPE_CROSS || wc_shape[item] == WC_SHAPE_TORCH;
+    b32 sprite = wc_shape[shown] == WC_SHAPE_CROSS || wc_shape[shown] == WC_SHAPE_TORCH;
     if (sprite) {
       rot = m4_rotate_y(rot, -0.35f);
       rot = m4_rotate_z(rot, 0.25f);
       rot = m4_scaled(rot, (v3){0.5f, 0.5f, 0.5f});
       rot = m4_translated(rot, (v3){-0.5f, -0.3f, 0});
-      u32 layer = wc_face_tex[item][0];
+      u32 layer = wc_face_tex[shown][0];
       for (u32 o = 0; o < WC_SPRITE_SIDES; o++) {
         for (u32 k = 0; k < WC_ECORNERS; k++) {
           const u8 *q = WC_SPRITE_QUAD[WC_SPRITE_ORDER[o][k]];
@@ -291,14 +294,14 @@ WcEntityGeometry wc_entities_build(WcEntities *e, const WcWorld *w, WcV3d cam, f
         }
       }
     } else {
-      rot = m4_rotate_y(rot, 0.78f);
+      rot = m4_rotate_y(rot, arm ? 0.0f : 0.78f);
       rot = m4_rotate_x(rot, 0.08f);
-      rot = m4_scaled(rot, (v3){0.36f, 0.36f, 0.36f});
+      rot = m4_scaled(rot, arm ? (v3){0.2f, 0.2f, 0.7f} : (v3){0.36f, 0.36f, 0.36f});
       rot = m4_translated(rot, (v3){-0.5f, -0.5f, -0.5f});
-      u32 cut = wc_layer[item] == WC_LAYER_CUTOUT ? 1 : 0;
-      b32 liquid = wc_shape[item] == WC_SHAPE_LIQUID;
+      u32 cut = wc_layer[shown] == WC_LAYER_CUTOUT ? 1 : 0;
+      b32 liquid = wc_shape[shown] == WC_SHAPE_LIQUID;
       for (u32 f = 0; f < WC_EFACES; f++) {
-        u32 layer = wc_face_tex[item][f];
+        u32 layer = wc_face_tex[shown][f];
         for (u32 k = 0; k < WC_ECORNERS; k++) {
           const u8 *c = WC_ENT_CORNERS[f][k];
           v3 p = m4_mulv3(rot, (v3){c[0], (liquid && c[1]) ? 0.875f : c[1], c[2]}, 1.0f);
