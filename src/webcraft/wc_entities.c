@@ -168,9 +168,48 @@ hz_internal void wc_light_at(const WcWorld *w, WcV3d p, f32 *sky, f32 *blk) {
   *blk = (f32)(l & 15) / 15.0f;
 }
 
+// one yawed box of a mob: local offset c from the feet, size sz, drawn with a block's face textures
+hz_internal void wc_ebox(WcEntities *e, v3 base, f32 yaw, v3 c, v3 sz, u8 block, f32 sky, f32 blk, v3 tint) {
+  f32 cs = m_cosf(yaw), sn = m_sinf(yaw);
+  for (u32 f = 0; f < WC_EFACES; f++) {
+    u32 layer = wc_face_tex[block][f];
+    for (u32 k = 0; k < WC_ECORNERS; k++) {
+      const u8 *q = WC_ENT_CORNERS[f][k];
+      f32 lx = c.x + (q[0] - 0.5f) * sz.x, ly = c.y + (q[1] - 0.5f) * sz.y, lz = c.z + (q[2] - 0.5f) * sz.z;
+      v3 p = {base.x + lx * cs + lz * sn, base.y + ly, base.z - lx * sn + lz * cs};
+      wc_evtx(e, p, WC_ENT_UV[k][0], WC_ENT_UV[k][1], layer, f, sky, blk, 0, tint);
+    }
+  }
+}
+
+// the Gloom: a dark humanoid with glowing eyes; limbs swing with the walk distance
+hz_internal void wc_build_mobs(WcEntities *e, const WcWorld *w, WcV3d cam) {
+  for (u32 i = 0; i < e->mobs->count; i++) {
+    const WcMob *m = &e->mobs->items[i];
+    f32 sky, blk;
+    wc_light_at(w, (WcV3d){m->pos.x, m->pos.y + 1, m->pos.z}, &sky, &blk);
+    v3 base = {(f32)(m->pos.x - cam.x), (f32)(m->pos.y - cam.y), (f32)(m->pos.z - cam.z)};
+    b32 hurt = m->hurt_t > 0;
+    v3 dark = hurt ? (v3){1.0f, 0.3f, 0.3f} : (v3){0.55f, 0.6f, 0.75f};
+    v3 skin = hurt ? (v3){1.0f, 0.3f, 0.3f} : (v3){0.7f, 0.85f, 0.7f};
+    f32 sw = m_sinf(m->walk * 4.0f) * 0.25f;
+    wc_ebox(e, base, m->yaw, (v3){-0.14f, 0.35f + sw * 0.2f, sw}, (v3){0.25f, 0.7f, 0.25f}, B_BLACK_WOOL, sky, blk, dark);
+    wc_ebox(e, base, m->yaw, (v3){0.14f, 0.35f - sw * 0.2f, -sw}, (v3){0.25f, 0.7f, 0.25f}, B_BLACK_WOOL, sky, blk, dark);
+    wc_ebox(e, base, m->yaw, (v3){0, 1.05f, 0}, (v3){0.6f, 0.7f, 0.32f}, B_BLACK_WOOL, sky, blk, dark);
+    wc_ebox(e, base, m->yaw, (v3){-0.4f, 1.28f, -0.32f}, (v3){0.2f, 0.2f, 0.7f}, B_MOSS_BLOCK, sky, blk, skin);
+    wc_ebox(e, base, m->yaw, (v3){0.4f, 1.28f, -0.32f}, (v3){0.2f, 0.2f, 0.7f}, B_MOSS_BLOCK, sky, blk, skin);
+    wc_ebox(e, base, m->yaw, (v3){0, 1.6f, 0}, (v3){0.45f, 0.4f, 0.45f}, B_MOSS_BLOCK, sky, blk, skin);
+    v3 eye = {1.0f, 0.15f, 0.1f};
+    wc_ebox(e, base, m->yaw, (v3){-0.11f, 1.63f, -0.23f}, (v3){0.1f, 0.06f, 0.04f}, B_GLOWSTONE, 0, 0, eye);
+    wc_ebox(e, base, m->yaw, (v3){0.11f, 1.63f, -0.23f}, (v3){0.1f, 0.06f, 0.04f}, B_GLOWSTONE, 0, 0, eye);
+  }
+}
+
 WcEntityGeometry wc_entities_build(WcEntities *e, const WcWorld *w, WcV3d cam, f32 yaw, f32 pitch, u8 item, f32 bob,
                                    f32 bob_amount, b32 show_hand) {
   e->vert_count = 0;
+  // mobs first: the vertex budget runs out on particles, never on enemies
+  if (e->mobs) wc_build_mobs(e, w, cam);
   // particles: small axis-aligned cubes
   for (u32 i = 0; i < e->particle_count; i++) {
     const WcParticle *q = &e->particles[i];

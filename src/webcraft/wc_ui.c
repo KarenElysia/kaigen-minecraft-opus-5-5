@@ -3,16 +3,18 @@
 
 // screens (loading, menu, settings, inventory, error) and the hud, after index.html
 
-#define WC_C_TEXT ((HzUIColor){242, 242, 242, 255})
-#define WC_C_MUTED ((HzUIColor){169, 176, 189, 255})
-#define WC_C_ACCENT ((HzUIColor){127, 211, 107, 255})
-#define WC_C_PANEL ((HzUIColor){12, 14, 20, 184})
-#define WC_C_PANEL_BORDER ((HzUIColor){255, 255, 255, 31})
-#define WC_C_BTN ((HzUIColor){255, 255, 255, 20})
-#define WC_C_BTN_HI ((HzUIColor){255, 255, 255, 41})
-#define WC_C_BTN_BORDER ((HzUIColor){255, 255, 255, 36})
-#define WC_C_INSET ((HzUIColor){255, 255, 255, 20})
-#define WC_C_POPUP ((HzUIColor){27, 30, 37, 250})
+// theme colors: `th` is the active WcUiProfile, in scope wherever these are used
+#define WC_C(c) ((HzUIColor){(f32)(c).r, (f32)(c).g, (f32)(c).b, (f32)(c).a})
+#define WC_C_TEXT WC_C(th->text)
+#define WC_C_MUTED WC_C(th->muted)
+#define WC_C_ACCENT WC_C(th->accent)
+#define WC_C_PANEL WC_C(th->panel)
+#define WC_C_PANEL_BORDER WC_C(th->panel_border)
+#define WC_C_BTN WC_C(th->button)
+#define WC_C_BTN_HI WC_C(th->button_hover)
+#define WC_C_BTN_BORDER WC_C(th->button_border)
+#define WC_C_INSET WC_C(th->inset)
+#define WC_C_POPUP WC_C(th->popup)
 
 #define WC_SETTING_LABEL_W 170.0f
 #define WC_SETTING_VALUE_W 60.0f
@@ -30,6 +32,10 @@ typedef enum {
   WC_BTN_MODAL_CANCEL,
   WC_BTN_MODAL_CONFIRM,
   WC_BTN_INVENTORY_DONE,
+  WC_BTN_SKY_DONE,
+  WC_BTN_SKY_HOLD,
+  WC_BTN_SKY_PRESET,                     // + preset index, 6 slots
+  WC_BTN_SKY_WEATHER = WC_BTN_SKY_PRESET + 6, // + weather index, 5 slots
 } WcButtonSlot;
 
 // a phone held in landscape is about 390 ui px tall: screens drop to their compact layout
@@ -47,13 +53,14 @@ hz_internal b32 wc_released_on(WcGame *g) {
 }
 
 hz_internal b32 wc_button(WcGame *g, HzUIElementId id, const char *label, WcButtonSlot slot, b32 primary, b32 grow) {
+  const WcUiProfile *th = &g->theme;
   UIInteractAnim *anim = &g->button_anims[slot];
   UIGradient grad = {0};
   HzUIColor bg = ui_color_lerp(WC_C_BTN, WC_C_BTN_HI, anim->hover);
   HzUIColor border = WC_C_BTN_BORDER;
   if (primary) {
-    HzUIColor top = ui_color_lerp((HzUIColor){98, 176, 79, 255}, (HzUIColor){111, 195, 91, 255}, anim->hover);
-    HzUIColor bot = ui_color_lerp((HzUIColor){63, 138, 51, 255}, (HzUIColor){71, 154, 58, 255}, anim->hover);
+    HzUIColor top = ui_color_lerp(WC_C(th->primary_top), WC_C(th->primary_top_hover), anim->hover);
+    HzUIColor bot = ui_color_lerp(WC_C(th->primary_bottom), WC_C(th->primary_bottom_hover), anim->hover);
     grad = (UIGradient){.kind = UI_GRADIENT_LINEAR, .angle = 180, .stop_count = 2,
                         .stops = {{0, top}, {1, bot}}};
     border = WC_C_ACCENT;
@@ -80,12 +87,12 @@ hz_internal b32 wc_button(WcGame *g, HzUIElementId id, const char *label, WcButt
   return clicked;
 }
 
-hz_internal void wc_title(const char *text, f32 size) {
+hz_internal void wc_title(const WcUiProfile *th, const char *text, f32 size) {
   ui_text(wc_uis(text), ui_text_config({.fontSize = size, .weight = UI_FONT_BOLD, .letterSpacing = size > 40 ? 1 : 0,
-                                        .textColor = (HzUIColor){236, 245, 232, 255}}));
+                                        .textColor = WC_C_TEXT}));
 }
 
-hz_internal void wc_muted(const char *text, f32 size) {
+hz_internal void wc_muted(const WcUiProfile *th, const char *text, f32 size) {
   ui_text(wc_uis(text), ui_text_config({.fontSize = size, .textColor = WC_C_MUTED, .lineHeight = size * 1.4f,
                                         .wrapMode = UI_TEXT_WRAP_WORDS}));
 }
@@ -101,7 +108,7 @@ hz_internal HzUIElementDesc wc_screen_desc(const WcGame *g, HzUIElementId id) {
   };
 }
 
-hz_internal HzUIElementDesc wc_panel_desc(HzUIElementId id, f32 panel_w) {
+hz_internal HzUIElementDesc wc_panel_desc(const WcUiProfile *th, HzUIElementId id, f32 panel_w) {
   return (HzUIElementDesc){
       .id = id,
       .layout = {.sizing = {.width = panel_w > 0 ? ui_sizing_fixed(panel_w) : ui_sizing_fit(0),
@@ -120,6 +127,7 @@ hz_internal HzUIElementDesc wc_panel_desc(HzUIElementId id, f32 panel_w) {
 // ---- loading ----
 
 hz_internal void wc_loading_screen(WcGame *g) {
+  const WcUiProfile *th = &g->theme;
   f32 prog = 0.05f;
   const char *text = "Starting...";
   if (g->boot != WC_BOOT_START) {
@@ -130,12 +138,12 @@ hz_internal void wc_loading_screen(WcGame *g) {
   }
   HzUIElementDesc sd1 = wc_screen_desc(g, ui_id("LoadingScreen"));
   ui_element_of(&sd1) {
-    HzUIElementDesc pd6 = wc_panel_desc(ui_id("LoadingPanel"), 0);
+    HzUIElementDesc pd6 = wc_panel_desc(th, ui_id("LoadingPanel"), 0);
     ui_element_of(&pd6) {
       ui_element({.layout = {.sizing = {.width = ui_sizing_grow(0)}, .layout_direction = UI_TOP_TO_BOTTOM,
                              .child_alignment = {.x = UI_ALIGN_X_CENTER}, .child_gap = 2}}) {
-        wc_title("WebCraft", 44);
-        wc_muted("Shaders Edition", 14);
+        wc_title(th, "WebCraft", 44);
+        wc_muted(th, "Shaders Edition", 14);
         ui_element({.id = ui_id("LoadingBar"),
                     .layout = {.sizing = {.width = ui_sizing_fixed(320), .height = ui_sizing_fixed(8)},
                                .margin = {.top = 14}},
@@ -170,11 +178,14 @@ hz_internal const WcControlRow WC_CONTROLS[] = {
     {"Middle click", "Pick block"},
     {"1\xe2\x80\x93" "9 / wheel", "Select hotbar slot"},
     {"E", "Block inventory"},
-    {"T (hold)", "Fast-forward time \xc2\xb7 Shift+T rewind"},
+    {"C", "Sky: time and weather (creative F4 / debug F3)"},
+    {"T (hold)", "Fast-forward time \xc2\xb7 Shift+T rewind (creative / F3)"},
+    {"F4", "Survival / creative"},
     {"F1 / F2 / F3", "Hide HUD / screenshot / debug info"},
 };
 
 hz_internal void wc_new_world_modal(WcGame *g) {
+  const WcUiProfile *th = &g->theme;
   f32 t = ui_spring(g->ui, ui_id("NewWorldModalT"), g->new_world_modal.open ? 1.0f : 0.0f);
   if (t < 0.01f) return;
   ui_element({.id = ui_id("NewWorldScrim"),
@@ -183,11 +194,11 @@ hz_internal void wc_new_world_modal(WcGame *g) {
                          .child_alignment = {.x = UI_ALIGN_X_CENTER, .y = UI_ALIGN_Y_CENTER}},
               .background_color = {0, 0, 0, 140.0f * t}}) {
     ui_interact_modal(&g->new_world_modal, &g->input);
-    HzUIElementDesc pd7 = wc_panel_desc(ui_id("NewWorldPanel"), 380);
+    HzUIElementDesc pd7 = wc_panel_desc(th, ui_id("NewWorldPanel"), 380);
     ui_element_of(&pd7) {
       ui_interact_modal_content(&g->new_world_modal);
-      wc_title("New World", 24);
-      wc_muted("Start a brand new world? Your current world will be replaced.", 14);
+      wc_title(th, "New World", 24);
+      wc_muted(th, "Start a brand new world? Your current world will be replaced.", 14);
       ui_element({.layout = {.sizing = {.width = ui_sizing_grow(0)}, .child_gap = 10, .padding = {.top = 10}}}) {
         if (wc_button(g, ui_id("NewWorldCancelBtn"), "Cancel", WC_BTN_MODAL_CANCEL, false, true))
           ui_interact_modal_close(&g->new_world_modal);
@@ -208,17 +219,18 @@ hz_internal const WcControlRow WC_TOUCH_CONTROLS[] = {
 };
 
 hz_internal void wc_menu_screen(WcGame *g) {
+  const WcUiProfile *th = &g->theme;
   b32 compact = (f32)g->ui->canvas_height < WC_COMPACT_H;
   const WcControlRow *controls = g->touch_mode ? WC_TOUCH_CONTROLS : WC_CONTROLS;
   u32 control_count = g->touch_mode ? ARRAY_SIZE(WC_TOUCH_CONTROLS) : ARRAY_SIZE(WC_CONTROLS);
   HzUIElementDesc sd2 = wc_screen_desc(g, ui_id("MenuScreen"));
   ui_element_of(&sd2) {
-    HzUIElementDesc pd8 = wc_panel_desc(ui_id("MenuPanel"), 460);
+    HzUIElementDesc pd8 = wc_panel_desc(th, ui_id("MenuPanel"), 460);
     if (compact) pd8.layout.padding = (HzUIPadding){.left = 24, .right = 24, .top = 18, .bottom = 18};
     ui_element_of(&pd8) {
-      wc_title("WebCraft", compact ? 30 : 44);
+      wc_title(th, "WebCraft", compact ? 30 : 44);
       ui_element({.layout = {.margin = {.bottom = compact ? 6 : 12}}}) {
-        wc_muted("Shaders Edition \xe2\x80\x94 a voxel sandbox", 14);
+        wc_muted(th, "Shaders Edition \xe2\x80\x94 a voxel sandbox", 14);
       }
       const char *play = g->mode == WC_MODE_PAUSED ? "Resume" : g->touch_mode ? "Tap to Play" : "Click to Play";
       if (wc_button(g, ui_id("PlayBtn"), play, WC_BTN_PLAY, true, true))
@@ -245,9 +257,9 @@ hz_internal void wc_menu_screen(WcGame *g) {
       }
       if (!compact) ui_element({.layout = {.padding = {.top = 14}}}) {
 #ifdef WASM
-        wc_muted("Renderer: WebGPU", 12);
+        wc_muted(th, "Renderer: WebGPU", 12);
 #else
-        wc_muted("Renderer: Direct3D 12", 12);
+        wc_muted(th, "Renderer: Direct3D 12", 12);
 #endif
       }
     }
@@ -257,13 +269,13 @@ hz_internal void wc_menu_screen(WcGame *g) {
 
 // ---- settings ----
 
-hz_internal void wc_setting_label(const char *label) {
+hz_internal void wc_setting_label(const WcUiProfile *th, const char *label) {
   ui_element({.layout = {.sizing = {.width = ui_sizing_fixed(WC_SETTING_LABEL_W)}}}) {
     ui_text(wc_uis(label), ui_text_config({.fontSize = 13, .textColor = WC_C_MUTED}));
   }
 }
 
-hz_internal void wc_setting_value(String text) {
+hz_internal void wc_setting_value(const WcUiProfile *th, String text) {
   ui_element({.layout = {.sizing = {.width = ui_sizing_fixed(WC_SETTING_VALUE_W)}}}) {
     ui_text(wc_uistr(text),
             ui_text_config({.fontSize = 13, .textColor = WC_C_TEXT, .textAlignment = UI_TEXT_ALIGN_RIGHT}));
@@ -294,13 +306,14 @@ hz_internal String wc_slider_text(WcSliderId id, f32 v, f32 day_time) {
 
 // returns true when the user moved it; *value snaps to step
 hz_internal b32 wc_slider(WcGame *g, WcSliderId id, const char *label, f32 *value, f32 min, f32 max, f32 step) {
+  const WcUiProfile *th = &g->theme;
   UIInteract_Slider *s = &g->sliders[id];
   if (!s->drag.dragging) s->value = *value;
   // from the current value: ui_interact_slider runs inside the thumb, after the fill is laid out
   f32 thumb = max > min ? m_clampf((s->value - min) / (max - min), 0, 1) * (WC_SLIDER_TRACK_W - WC_SLIDER_THUMB_W) : 0;
   b32 changed = false;
   wc_setting_row("SliderRow", id) {
-    wc_setting_label(label);
+    wc_setting_label(th, label);
     ui_element({.id = ui_idi("SliderTrack", id),
                 .layout = {.sizing = {.width = ui_sizing_fixed(WC_SLIDER_TRACK_W), .height = ui_sizing_fixed(4)}},
                 .background_color = {255, 255, 255, 38},
@@ -329,15 +342,16 @@ hz_internal b32 wc_slider(WcGame *g, WcSliderId id, const char *label, f32 *valu
       }
     }
     ui_element({.layout = {.sizing = {.width = ui_sizing_grow(0)}}}) {}
-    wc_setting_value(wc_slider_text(id, *value, g->day_time));
+    wc_setting_value(th, wc_slider_text(id, *value, g->day_time));
   }
   return changed;
 }
 
 hz_internal b32 wc_checkbox(WcGame *g, u32 index, const char *label, b32 *value) {
+  const WcUiProfile *th = &g->theme;
   b32 changed = false;
   wc_setting_row("CheckRow", index) {
-    wc_setting_label(label);
+    wc_setting_label(th, label);
     ui_element({.id = ui_idi("Check", index),
                 .layout = {.sizing = {.width = ui_sizing_fixed(18), .height = ui_sizing_fixed(18)},
                            .child_alignment = {.x = UI_ALIGN_X_CENTER, .y = UI_ALIGN_Y_CENTER}},
@@ -362,10 +376,11 @@ hz_internal b32 wc_checkbox(WcGame *g, u32 index, const char *label, b32 *value)
 // returns the chosen option, or -1
 hz_internal i32 wc_dropdown(WcGame *g, WcDropdownId id, const char *label, const char *const *options, u32 count,
                             u32 selected) {
+  const WcUiProfile *th = &g->theme;
   UIInteract_Dropdown *dd = &g->dropdowns[id];
   i32 picked = -1;
   wc_setting_row("DropRow", id) {
-    wc_setting_label(label);
+    wc_setting_label(th, label);
     ui_element({.id = ui_idi("Drop", id),
                 .layout = {.sizing = {.width = ui_sizing_fixed(150), .height = ui_sizing_fixed(28)},
                            .padding = {.left = 8, .right = 8},
@@ -416,7 +431,7 @@ hz_internal i32 wc_dropdown(WcGame *g, WcDropdownId id, const char *label, const
   return picked;
 }
 
-hz_internal void wc_section(const char *title) {
+hz_internal void wc_section(const WcUiProfile *th, const char *title) {
   ui_element({.layout = {.padding = {.top = 14, .bottom = 2}}}) {
     ui_text(wc_uis(title), ui_text_config({.fontSize = 12, .weight = UI_FONT_SEMIBOLD, .letterSpacing = 1.5f,
                                            .textColor = WC_C_ACCENT}));
@@ -426,9 +441,10 @@ hz_internal void wc_section(const char *title) {
 hz_internal const char *const WC_PRESET_NAMES[] = {"Low", "Medium", "High", "Ultra", "Custom"};
 hz_internal const char *const WC_SHADOW_RES_NAMES[] = {"1024", "2048", "3072", "4096"};
 hz_internal const char *const WC_CLOUD_NAMES[] = {"Off", "Fast", "Fancy"};
-hz_internal const char *const WC_WEATHER_NAMES[] = {"Dynamic", "Always clear", "Rain"};
+hz_internal const char *const WC_WEATHER_NAMES[] = {"Dynamic", "Clear", "Rain", "Drizzle", "Snow"};
 
 hz_internal void wc_settings_screen(WcGame *g, f32 viewport_h) {
+  const WcUiProfile *th = &g->theme;
   WcSettings *s = &g->settings;
   b32 changed = false, custom = false;
   HzUIElementDesc sd3 = wc_screen_desc(g, ui_id("SettingsScreen"));
@@ -444,7 +460,7 @@ hz_internal void wc_settings_screen(WcGame *g, f32 viewport_h) {
                 .corner_smoothing = 0.6f,
                 .border = {.color = WC_C_PANEL_BORDER, .width = ui_border_outside(1)},
                 .shadow = {.color = {0, 0, 0, 128}, .offset_y = 20, .blur = 60}}) {
-      wc_title("Settings", 30);
+      wc_title(th, "Settings", 30);
       // by id: a desc is built before its element opens, so ui_scroll_offset() would read the panel's
       HzUIElementId body_id = ui_id("SettingsBody");
       ui_element({.id = body_id,
@@ -453,7 +469,7 @@ hz_internal void wc_settings_screen(WcGame *g, f32 viewport_h) {
                              .child_gap = 6,
                              .padding = {.right = 8}},
                   .clip = {.vertical = true, .child_offset = ui_scroll_offset_for(body_id)}}) {
-        wc_section("GRAPHICS");
+        wc_section(th, "GRAPHICS");
         i32 p = wc_dropdown(g, WC_DROPDOWN_PRESET, "Quality preset", WC_PRESET_NAMES, ARRAY_SIZE(WC_PRESET_NAMES),
                             s->preset);
         if (p >= 0) {
@@ -488,7 +504,7 @@ hz_internal void wc_settings_screen(WcGame *g, f32 viewport_h) {
         if (wc_checkbox(g, 3, "Water reflections (SSR)", &s->ssr)) changed = custom = true;
         if (wc_checkbox(g, 4, "Temporal anti-aliasing", &s->taa)) changed = custom = true;
         if (wc_checkbox(g, 5, "Bloom", &s->bloom)) changed = custom = true;
-        wc_section("GAME");
+        wc_section(th, "GAME");
         if (wc_slider(g, WC_SLIDER_FOV, "Field of view", &s->fov, 50, 110, 1)) changed = custom = true;
         if (wc_slider(g, WC_SLIDER_SENSITIVITY, "Mouse sensitivity", &s->sensitivity, 0.2f, 3.0f, 0.05f))
           changed = custom = true;
@@ -497,13 +513,15 @@ hz_internal void wc_settings_screen(WcGame *g, f32 viewport_h) {
         if (wc_slider(g, WC_SLIDER_DAY_LENGTH, "Day length", &s->day_length, 2, 60, 1)) changed = custom = true;
         if (wc_slider(g, WC_SLIDER_CLOUD_COVERAGE, "Cloud coverage", &s->cloud_coverage, 0, 1, 0.05f))
           changed = custom = true;
-        i32 wmode = wc_dropdown(g, WC_DROPDOWN_WEATHER, "Weather", WC_WEATHER_NAMES, ARRAY_SIZE(WC_WEATHER_NAMES),
-                                s->weather);
-        if (wmode >= 0) {
-          s->weather = (WcWeatherMode)wmode;
-          changed = true;
+        if (wc_sky_allowed(g)) {
+          i32 wmode = wc_dropdown(g, WC_DROPDOWN_WEATHER, "Weather", WC_WEATHER_NAMES, ARRAY_SIZE(WC_WEATHER_NAMES),
+                                  s->weather);
+          if (wmode >= 0) {
+            s->weather = (WcWeatherMode)wmode;
+            changed = true;
+          }
+          wc_slider(g, WC_SLIDER_TIME_OF_DAY, "Time of day", &g->day_time, 0, 1, 0.005f);
         }
-        wc_slider(g, WC_SLIDER_TIME_OF_DAY, "Time of day", &g->day_time, 0, 1, 0.005f);
       }
       if (wc_button(g, ui_id("SettingsDoneBtn"), "Done", WC_BTN_SETTINGS_DONE, true, true)) {
         wc_game_apply_settings(g);
@@ -518,17 +536,18 @@ hz_internal void wc_settings_screen(WcGame *g, f32 viewport_h) {
 // ---- inventory ----
 
 hz_internal void wc_inventory_screen(WcGame *g) {
+  const WcUiProfile *th = &g->theme;
   HzUIElementDesc sd4 = wc_screen_desc(g, ui_id("InventoryScreen"));
   ui_element_of(&sd4) {
     b32 compact = (f32)g->ui->canvas_height < WC_COMPACT_H;
     // compact: wider and shorter, so all 72 blocks fit a landscape phone without scrolling
     u32 cols = compact ? 16 : WC_INV_COLS;
     f32 cell = compact ? 40.0f : WC_INV_CELL, gap = compact ? 4.0f : WC_INV_GAP, icon = compact ? 30.0f : 42.0f;
-    HzUIElementDesc pd9 = wc_panel_desc(ui_id("InventoryPanel"), 0);
+    HzUIElementDesc pd9 = wc_panel_desc(th, ui_id("InventoryPanel"), 0);
     if (compact) pd9.layout.padding = (HzUIPadding){.left = 20, .right = 20, .top = 14, .bottom = 14};
     ui_element_of(&pd9) {
-      wc_title("Blocks", compact ? 22 : 28);
-      wc_muted(g->touch_mode ? "Tap a block to put it in the selected hotbar slot."
+      wc_title(th, "Blocks", compact ? 22 : 28);
+      wc_muted(th, g->touch_mode ? "Tap a block to put it in the selected hotbar slot."
                              : "Click a block to put it in the selected hotbar slot. Press E or Esc to close.",
                14);
       f32 grid_w = cols * cell + (cols - 1) * gap;
@@ -584,12 +603,128 @@ hz_internal void wc_inventory_screen(WcGame *g) {
 
 // ---- error ----
 
+// ---- sky: the clock dial, time presets and weather ----
+
+#define WC_DIAL 180.0f
+#define WC_SKY_PRESETS 6
+
+typedef struct {
+  const char *label;
+  f32 hour;
+} WcTimePreset;
+
+hz_internal const WcTimePreset WC_TIME_PRESETS[WC_SKY_PRESETS] = {
+    {"Dawn", 5.5f}, {"Morning", 8.0f}, {"Noon", 12.0f}, {"Evening", 18.0f}, {"Night", 22.0f}, {"Midnight", 0.0f}};
+hz_internal const WcWeatherMode WC_SKY_WEATHERS[] = {WC_WEATHER_AUTO, WC_WEATHER_CLEAR, WC_WEATHER_DRIZZLE,
+                                                     WC_WEATHER_RAIN, WC_WEATHER_SNOW};
+
+// the pointer's angle around the dial's centre sets the time: noon at the top, midnight at the bottom
+hz_internal void wc_dial_interact(WcGame *g) {
+  HzUIElementData dd = ui_get_element_data(ui_id("SkyDial"));
+  if (!dd.found) return;
+  f32 cx = dd.boundingBox.x + dd.boundingBox.width * 0.5f, cy = dd.boundingBox.y + dd.boundingBox.height * 0.5f;
+  f32 dx = g->input.mouse_pos.x - cx, dy = g->input.mouse_pos.y - cy;
+  b32 inside = dx * dx + dy * dy <= (WC_DIAL * 0.55f) * (WC_DIAL * 0.55f);
+  if (g->input.buttons[MOUSE_LEFT].pressed_this_frame && inside) g->sky_drag = true;
+  if (!g->input.buttons[MOUSE_LEFT].is_pressed) g->sky_drag = false;
+  if (inside || g->sky_drag) g->cursor = OS_CURSOR_HAND;
+  if (!g->sky_drag) return;
+  f32 turn = m_atan2f(dx, -dy) / (PI * 2.0f);
+  wc_game_set_hour(g, 12.0f + turn * 24.0f + 24.0f);
+}
+
+hz_internal void wc_sky_screen(WcGame *g) {
+  const WcUiProfile *th = &g->theme;
+  f32 hour = m_fmodf(g->day_time * 24.0f + 6.0f, 24.0f);
+  HzUITransform turn = {.rotation = (hour - 12.0f) / 24.0f * 360.0f, .origin = {0.5f, 1.0f}};
+  HzUIElementDesc sd = wc_screen_desc(g, ui_id("SkyScreen"));
+  ui_element_of(&sd) {
+    HzUIElementDesc pd = wc_panel_desc(th, ui_id("SkyPanel"), 600);
+    ui_element_of(&pd) {
+      wc_title(th, "Sky", 26);
+      ui_element({.layout = {.sizing = {.width = ui_sizing_grow(0)}, .child_gap = 28,
+                             .child_alignment = {.y = UI_ALIGN_Y_CENTER}}}) {
+        ui_element({.id = ui_id("SkyDial"),
+                    .layout = {.sizing = {.width = ui_sizing_fixed(WC_DIAL), .height = ui_sizing_fixed(WC_DIAL)}},
+                    .background_color = {16, 24, 52, 235},
+                    .corner_radius = ui_corner_radius(WC_DIAL * 0.5f),
+                    .border = {.color = WC_C_PANEL_BORDER, .width = ui_border_outside(2)}}) {
+          const char *marks[4] = {"12", "18", "00", "06"};
+          for (u32 i = 0; i < 4; i++) {
+            HzUIFloatingAttachPointType p = i == 0 ? UI_ATTACH_POINT_CENTER_TOP : i == 1 ? UI_ATTACH_POINT_RIGHT_CENTER
+                                : i == 2 ? UI_ATTACH_POINT_CENTER_BOTTOM : UI_ATTACH_POINT_LEFT_CENTER;
+            ui_element({.floating = {.attach_to = UI_ATTACH_TO_PARENT,
+                                     .attach_points = {.element = p, .parent = p},
+                                     .offset = {i == 1 ? -8.0f : i == 3 ? 8.0f : 0.0f, i == 0 ? 8.0f : i == 2 ? -8.0f : 0.0f},
+                                     .pointer_capture_mode = UI_POINTER_CAPTURE_MODE_PASSTHROUGH}}) {
+              ui_text(wc_uis(marks[i]), ui_text_config({.fontSize = 12, .textColor = WC_C_MUTED}));
+            }
+          }
+          ui_element({.id = ui_id("SkyHand"),
+                      .floating = {.attach_to = UI_ATTACH_TO_PARENT,
+                                   .attach_points = {.element = UI_ATTACH_POINT_CENTER_BOTTOM,
+                                                     .parent = UI_ATTACH_POINT_CENTER_CENTER},
+                                   .z_index = 1,
+                                   .pointer_capture_mode = UI_POINTER_CAPTURE_MODE_PASSTHROUGH},
+                      .layout = {.sizing = {.width = ui_sizing_fixed(5), .height = ui_sizing_fixed(WC_DIAL * 0.38f)}},
+                      .background_color = WC_C_ACCENT,
+                      .corner_radius = ui_corner_radius(3),
+                      .transform = opt_some(HzUITransform, turn)}) {}
+          ui_element({.floating = {.attach_to = UI_ATTACH_TO_PARENT,
+                                   .attach_points = {.element = UI_ATTACH_POINT_CENTER_CENTER,
+                                                     .parent = UI_ATTACH_POINT_CENTER_CENTER},
+                                   .z_index = 2,
+                                   .pointer_capture_mode = UI_POINTER_CAPTURE_MODE_PASSTHROUGH},
+                      .layout = {.sizing = {.width = ui_sizing_fixed(12), .height = ui_sizing_fixed(12)}},
+                      .background_color = WC_C_TEXT,
+                      .corner_radius = ui_corner_radius(6)}) {}
+        }
+        ui_element({.layout = {.sizing = {.width = ui_sizing_grow(0)}, .layout_direction = UI_TOP_TO_BOTTOM,
+                               .child_gap = 8}}) {
+          Allocator fa = wc_frame_alloc();
+          String clock = wc_clock_string(g->day_time, &fa);
+          ui_text(wc_uistr(clock), ui_text_config({.fontSize = 34, .weight = UI_FONT_BOLD, .textColor = WC_C_TEXT}));
+          wc_muted(th, "Drag the hand to turn the clock.", 13);
+          for (u32 row = 0; row < 2; row++) {
+            ui_element({.layout = {.sizing = {.width = ui_sizing_grow(0)}, .child_gap = 8}}) {
+              for (u32 i = row * 3; i < row * 3 + 3; i++) {
+                if (wc_button(g, ui_idi("SkyPreset", i), WC_TIME_PRESETS[i].label, (WcButtonSlot)(WC_BTN_SKY_PRESET + i),
+                              false, true))
+                  wc_game_set_hour(g, WC_TIME_PRESETS[i].hour);
+              }
+            }
+          }
+          if (wc_button(g, ui_id("SkyHold"), g->time_hold ? "Time: held" : "Time: running", WC_BTN_SKY_HOLD,
+                        g->time_hold, true))
+            g->time_hold = !g->time_hold;
+        }
+      }
+      wc_section(th, "WEATHER");
+      ui_element({.layout = {.sizing = {.width = ui_sizing_grow(0)}, .child_gap = 8}}) {
+        for (u32 i = 0; i < ARRAY_SIZE(WC_SKY_WEATHERS); i++) {
+          if (wc_button(g, ui_idi("SkyWeather", i), WC_WEATHER_NAMES[WC_SKY_WEATHERS[i]],
+                        (WcButtonSlot)(WC_BTN_SKY_WEATHER + i), g->settings.weather == WC_SKY_WEATHERS[i], true))
+            g->settings.weather = WC_SKY_WEATHERS[i];
+        }
+      }
+      if (wc_slider(g, WC_SLIDER_CLOUD_COVERAGE, "Cloud coverage", &g->settings.cloud_coverage, 0, 1, 0.05f))
+        wc_game_apply_settings(g);
+      if (wc_button(g, ui_id("SkyDone"), "Done", WC_BTN_SKY_DONE, true, true)) {
+        g->sky_drag = false;
+        wc_game_lock(g);
+      }
+    }
+  }
+  wc_dial_interact(g);
+}
+
 hz_internal void wc_error_screen(WcGame *g) {
+  const WcUiProfile *th = &g->theme;
   HzUIElementDesc sd5 = wc_screen_desc(g, ui_id("ErrorScreen"));
   ui_element_of(&sd5) {
-    HzUIElementDesc pd10 = wc_panel_desc(ui_id("ErrorPanel"), 720);
+    HzUIElementDesc pd10 = wc_panel_desc(th, ui_id("ErrorPanel"), 720);
     ui_element_of(&pd10) {
-      wc_title("Something went wrong", 28);
+      wc_title(th, "Something went wrong", 28);
       ui_text(wc_uis(g->error_text ? g->error_text : ""),
               ui_text_config({.fontSize = 12, .textColor = {255, 180, 180, 255}, .lineHeight = 17,
                               .wrapMode = UI_TEXT_WRAP_WORDS}));
@@ -605,7 +740,7 @@ hz_internal void wc_error_screen(WcGame *g) {
 #define WC_TOUCH_BOTTOM 22.0f
 
 // a round on-screen button; `lit` while held or toggled on
-hz_internal void wc_touch_button(HzUIElementId id, const char *label, f32 size, v2 offset, b32 lit) {
+hz_internal void wc_touch_button(const WcUiProfile *th, HzUIElementId id, const char *label, f32 size, v2 offset, b32 lit) {
   ui_element({.id = id,
               .floating = {.attach_to = UI_ATTACH_TO_ROOT,
                            .attach_points = {.element = UI_ATTACH_POINT_RIGHT_BOTTOM,
@@ -624,6 +759,7 @@ hz_internal void wc_touch_button(HzUIElementId id, const char *label, f32 size, 
 
 // stick, jump, sneak and menu, laid out for a phone in landscape; wc_touch_update hit-tests these ids
 hz_internal void wc_touch_hud(WcGame *g) {
+  const WcUiProfile *th = &g->theme;
   const WcTouch *t = &g->touch;
   f32 h = (f32)g->ui->canvas_height;
   b32 stick = wc_touch_stick_active(t);
@@ -645,9 +781,9 @@ hz_internal void wc_touch_hud(WcGame *g) {
               .background_color = {255, 255, 255, stick ? 150 : 60},
               .corner_radius = ui_corner_radius(nub * 0.5f)}) {}
 
-  wc_touch_button(ui_id("TouchJump"), "Jump", 76, (v2){-WC_TOUCH_SIDE, -WC_TOUCH_BOTTOM}, t->jump_held);
+  wc_touch_button(th, ui_id("TouchJump"), "Jump", 76, (v2){-WC_TOUCH_SIDE, -WC_TOUCH_BOTTOM}, t->jump_held);
   b32 flying = g->player.flying;
-  wc_touch_button(ui_id("TouchSneak"), flying ? "Down" : "Sneak", 60, (v2){-WC_TOUCH_SIDE - 8, -WC_TOUCH_BOTTOM - 92},
+  wc_touch_button(th, ui_id("TouchSneak"), flying ? "Down" : "Sneak", 60, (v2){-WC_TOUCH_SIDE - 8, -WC_TOUCH_BOTTOM - 92},
                   flying ? t->sneak_held : t->sneak_on);
 
   ui_element({.id = ui_id("TouchPause"),
@@ -666,48 +802,62 @@ hz_internal void wc_touch_hud(WcGame *g) {
 
 // touch devices play in landscape: portrait gets this instead of the game's screens
 hz_internal void wc_rotate_prompt(WcGame *g) {
+  const WcUiProfile *th = &g->theme;
   HzUIElementDesc sd = wc_screen_desc(g, ui_id("RotateScreen"));
   sd.floating.z_index = 40;
   ui_element_of(&sd) {
-    HzUIElementDesc pd = wc_panel_desc(ui_id("RotatePanel"), 0);
+    HzUIElementDesc pd = wc_panel_desc(th, ui_id("RotatePanel"), 0);
     ui_element_of(&pd) {
-      wc_title("Rotate your phone", 24);
-      wc_muted("WebCraft plays in landscape.", 14);
+      wc_title(th, "Rotate your phone", 24);
+      wc_muted(th, "WebCraft plays in landscape.", 14);
     }
   }
 }
 
 hz_internal void wc_hud(WcGame *g) {
+  const WcUiProfile *th = &g->theme;
   // hotbar
   ui_element({.id = ui_id("Hotbar"),
               .floating = {.attach_to = UI_ATTACH_TO_ROOT,
                            .attach_points = {.element = UI_ATTACH_POINT_CENTER_BOTTOM,
                                              .parent = UI_ATTACH_POINT_CENTER_BOTTOM},
-                           .offset = {0, -14},
+                           .offset = {0, -14 * th->scale},
                            .z_index = 5,
                            .pointer_capture_mode = UI_POINTER_CAPTURE_MODE_PASSTHROUGH},
               .layout = {.child_gap = 4, .padding = ui_padding_all(5)},
-              .background_color = {10, 12, 16, 140},
-              .corner_radius = ui_corner_radius(10),
-              .border = {.color = {255, 255, 255, 26}, .width = ui_border_outside(1)}}) {
+              .background_color = WC_C(th->hotbar_bg),
+              .corner_radius = ui_corner_radius(th->hotbar_radius),
+              .border = {.color = WC_C(th->hotbar_border), .width = ui_border_outside(1)}}) {
     for (u32 i = 0; i < WC_HOTBAR_SLOTS; i++) {
       b32 sel = i == g->selected;
       ui_element({.id = ui_idi("HotbarSlot", i),
-                  .layout = {.sizing = {.width = ui_sizing_fixed(50), .height = ui_sizing_fixed(50)},
+                  .layout = {.sizing = {.width = ui_sizing_fixed(th->slot_size), .height = ui_sizing_fixed(th->slot_size)},
                              .layout_direction = UI_STACK,
                              .child_alignment = {.x = UI_ALIGN_X_CENTER, .y = UI_ALIGN_Y_CENTER}},
-                  .background_color = sel ? (HzUIColor){255, 255, 255, 41} : (HzUIColor){255, 255, 255, 15},
-                  .corner_radius = ui_corner_radius(7),
-                  .border = {.color = sel ? (HzUIColor){255, 255, 255, 255} : (HzUIColor){255, 255, 255, 20},
-                             .width = ui_border_outside(2)},
+                  .background_color = WC_C(sel ? th->slot_selected_bg : th->slot_bg),
+                  .corner_radius = ui_corner_radius(th->slot_radius),
+                  .border = {.color = WC_C(sel ? th->slot_selected_border : th->slot_border),
+                             .width = ui_border_outside(th->slot_border_width)},
                   .shadow = sel ? (HzUIShadow){.color = {255, 255, 255, 64}, .blur = 12} : (HzUIShadow){0}}) {
-        ui_element({.layout = {.sizing = {.width = ui_sizing_fixed(40), .height = ui_sizing_fixed(40)}},
+        ui_element({.layout = {.sizing = {.width = ui_sizing_fixed(th->slot_size * 0.8f),
+                                        .height = ui_sizing_fixed(th->slot_size * 0.8f)}},
                     .image = {.texture = g->icons[g->hotbar[i]]},
                     .aspect_ratio = {1.0f}}) {}
         ui_element({.floating = {.attach_to = UI_ATTACH_TO_PARENT, .offset = {4, 1}}}) {
           Allocator fa = wc_frame_alloc();
           ui_text(wc_uistr(str_format(&fa, "%", fmt_u32(i + 1))),
                   ui_text_config({.fontSize = 10, .textColor = {255, 255, 255, 140}}));
+        }
+        if (g->survival && g->gathered[g->hotbar[i]] > 0) {
+          ui_element({.floating = {.attach_to = UI_ATTACH_TO_PARENT,
+                                   .attach_points = {.element = UI_ATTACH_POINT_RIGHT_BOTTOM,
+                                                     .parent = UI_ATTACH_POINT_RIGHT_BOTTOM},
+                                   .offset = {-4, -2}}}) {
+            Allocator ca = wc_frame_alloc();
+            ui_text(wc_uistr(str_format(&ca, "%", fmt_u32(g->gathered[g->hotbar[i]]))),
+                    ui_text_config({.fontSize = 12, .weight = UI_FONT_BOLD, .textColor = WC_C_TEXT,
+                                    .outlineColor = WC_C(th->text_outline), .outlineWidth = th->text_outline_width}));
+          }
         }
       }
     }
@@ -724,6 +874,34 @@ hz_internal void wc_hud(WcGame *g) {
       }
     }
   }
+  // health bar above the hotbar, and a red flash while hurt
+  {
+    f32 frac = m_clampf(g->health / WC_PLAYER_MAX_HEALTH, 0, 1);
+    ui_element({.id = ui_id("HealthBar"),
+                .floating = {.attach_to = UI_ATTACH_TO_ROOT,
+                             .attach_points = {.element = UI_ATTACH_POINT_CENTER_BOTTOM,
+                                               .parent = UI_ATTACH_POINT_CENTER_BOTTOM},
+                             .offset = {0, -(14 * th->scale + th->slot_size + 24)},
+                             .z_index = 5,
+                             .pointer_capture_mode = UI_POINTER_CAPTURE_MODE_PASSTHROUGH},
+                .layout = {.sizing = {.width = ui_sizing_fixed(th->hp_width), .height = ui_sizing_fixed(th->hp_height)}},
+                .background_color = WC_C(th->hp_back),
+                .corner_radius = ui_corner_radius(th->hp_radius),
+                .border = {.color = WC_C(th->hp_border), .width = ui_border_outside(th->hp_border_width)}}) {
+      ui_element({.layout = {.sizing = {.width = ui_sizing_fixed(th->hp_width * frac),
+                                        .height = ui_sizing_fixed(th->hp_height)}},
+                  .background_color = WC_C(frac > th->hp_low_threshold ? th->hp_fill : th->hp_fill_low),
+                  .corner_radius = ui_corner_radius(th->hp_radius)}) {}
+    }
+    if (g->hurt_flash > 0.01f) {
+      ui_element({.id = ui_id("HurtFlash"),
+                  .floating = {.attach_to = UI_ATTACH_TO_ROOT, .z_index = 4,
+                               .pointer_capture_mode = UI_POINTER_CAPTURE_MODE_PASSTHROUGH},
+                  .layout = {.sizing = {.width = ui_sizing_grow(0), .height = ui_sizing_grow(0)}},
+                  .background_color = {(f32)th->hurt_flash.r, (f32)th->hurt_flash.g, (f32)th->hurt_flash.b,
+                                       (f32)th->hurt_flash.a * g->hurt_flash}}) {}
+    }
+  }
   // toast above the hotbar
   b32 visible = g->toast[0] != 0 && g->toast_t < 1.6f;
   f32 t = ui_spring(g->ui, ui_id("ToastT"), visible ? 1.0f : 0.0f);
@@ -732,12 +910,12 @@ hz_internal void wc_hud(WcGame *g) {
                 .floating = {.attach_to = UI_ATTACH_TO_ROOT,
                              .attach_points = {.element = UI_ATTACH_POINT_CENTER_BOTTOM,
                                                .parent = UI_ATTACH_POINT_CENTER_BOTTOM},
-                             .offset = {0, -84},
+                             .offset = {0, -(14 * th->scale + th->slot_size + 52)},
                              .z_index = 6,
                              .pointer_capture_mode = UI_POINTER_CAPTURE_MODE_PASSTHROUGH},
                 .opacity = opt_some(f32, t)}) {
       ui_text(wc_uis(g->toast), ui_text_config({.fontSize = 15, .weight = UI_FONT_SEMIBOLD, .textColor = WC_C_TEXT,
-                                                 .outlineColor = {0, 0, 0, 170}, .outlineWidth = 1}));
+                                                 .outlineColor = WC_C(th->text_outline), .outlineWidth = th->text_outline_width}));
     }
   }
   // debug overlay
@@ -771,7 +949,7 @@ hz_internal void wc_hud(WcGame *g) {
 }
 
 // big readable frame stats for recordings; F3 swaps it for the debug text
-hz_internal void wc_stats_row(const char *label, String value) {
+hz_internal void wc_stats_row(const WcUiProfile *th, const char *label, String value) {
   ui_element({.layout = {.sizing = {.width = ui_sizing_grow(0)}, .child_gap = 18}}) {
     ui_element({.layout = {.sizing = {.width = ui_sizing_fixed(56)}}}) {
       ui_text(wc_uis(label), ui_text_config({.fontSize = 15, .textColor = {255, 255, 255, 150}}));
@@ -781,6 +959,7 @@ hz_internal void wc_stats_row(const char *label, String value) {
 }
 
 hz_internal void wc_stats_panel(WcGame *g) {
+  const WcUiProfile *th = &g->theme;
   Allocator ta = tctx_temp_allocator(NULL);
   f32 fps = g->fps;
   f32 frame_ms = fps > 0 ? 1000.0f / fps : 0;
@@ -808,9 +987,9 @@ hz_internal void wc_stats_panel(WcGame *g) {
                                                    .textColor = {120, 235, 140, 220}}));
       }
     }
-    wc_stats_row("frame", str_format(&ta, "% ms", fmt_f32_p(frame_ms, 2)));
-    if (g->gpu_ms > 0) wc_stats_row("GPU", str_format(&ta, "% ms", fmt_f32_p(g->gpu_ms, 2)));
-    wc_stats_row("CPU", str_format(&ta, "% ms", fmt_f32_p(g->main_ms, 2)));
+    wc_stats_row(th, "frame", str_format(&ta, "% ms", fmt_f32_p(frame_ms, 2)));
+    if (g->gpu_ms > 0) wc_stats_row(th, "GPU", str_format(&ta, "% ms", fmt_f32_p(g->gpu_ms, 2)));
+    wc_stats_row(th, "CPU", str_format(&ta, "% ms", fmt_f32_p(g->main_ms, 2)));
     ui_element({.layout = {.sizing = {.width = ui_sizing_grow(0), .height = ui_sizing_fixed(1)},
                            .padding = {.top = 4}},
                 .background_color = {255, 255, 255, 50}}) {}
@@ -845,6 +1024,7 @@ void wc_ui_frame(WcGame *g, f32 dt) {
     case WC_MODE_PAUSED: wc_menu_screen(g); break;
     case WC_MODE_SETTINGS: wc_settings_screen(g, view_h); break;
     case WC_MODE_INVENTORY: wc_inventory_screen(g); break;
+    case WC_MODE_SKY: wc_sky_screen(g); break;
     case WC_MODE_ERROR: wc_error_screen(g); break;
     case WC_MODE_PLAYING: break;
     }

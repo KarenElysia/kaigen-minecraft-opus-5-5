@@ -3,6 +3,7 @@
 
 #include "webcraft/wc_render.h"
 #include "webcraft/wc_settings.h"
+#include "webcraft/wc_theme.h"
 #include "lib/random.h"
 #include "audio.h"
 #include "assets/assets.h"
@@ -85,6 +86,41 @@ typedef struct {
   WcRayHit target; // the block under the breaking finger
 } WcTouch;
 
+// ---- survival: night enemies (the Gloom) and the player's health ----
+
+#define WC_MAX_MOBS 8
+#define WC_MOB_HEIGHT 1.8
+#define WC_MOB_HEALTH 10.0f
+#define WC_MOB_DAMAGE 3.0f
+#define WC_PLAYER_MAX_HEALTH 20.0f
+#define WC_ATTACK_REACH 3.5f
+#define WC_ATTACK_DAMAGE 4.0f
+#define WC_ATTACK_COOLDOWN 0.4f
+
+typedef struct {
+  WcV3d pos;
+  v3 vel;
+  f32 yaw, health, hurt_t, attack_cd, walk;
+  b32 on_ground;
+} WcMob;
+
+typedef struct {
+  WcMob *items;
+  u32 count;
+  f32 spawn_t;
+  Random rng;
+} WcMobs;
+
+void wc_mobs_init(WcMobs *m, Allocator *alloc, u64 seed);
+void wc_mobs_clear(WcMobs *m);
+b32 wc_mobs_spawn_at(WcMobs *m, WcV3d pos);
+// night spawns, chase and melee; daylight burns them. damage and knock accumulate what hit the player
+void wc_mobs_update(WcMobs *m, f32 dt, const WcWorld *w, WcV3d player, b32 night, f32 *damage, v3 *knock);
+// nearest mob along the ray within max_dist, -1 for none
+i32 wc_mobs_raycast(const WcMobs *m, WcV3d o, v3 d, f32 max_dist, f32 *dist_out);
+// true when the hit killed it
+b32 wc_mobs_hit(WcMobs *m, u32 i, f32 damage, v3 knock);
+
 // ---- dynamic entities: held item, block-break particles, fireflies ----
 
 #define WC_MAX_PARTICLES 600
@@ -118,6 +154,7 @@ typedef struct {
   f32 swing, swing_t, equip;
   i32 last_item;
   Random rng;
+  const WcMobs *mobs; // drawn with the particles
 } WcEntities;
 
 void wc_entities_init(WcEntities *e, Allocator *alloc, u64 seed);
@@ -192,6 +229,11 @@ void wc_settings_defaults(WcSettings *s);
 void wc_settings_apply_preset(WcSettings *s, WcPreset preset);
 WcRenderSettings wc_settings_render(const WcSettings *s);
 
+// ---- ui theme ----
+
+void wc_theme_defaults(WcUiProfile *p, WcDeviceClass d);
+WcDeviceClass wc_device_detect(f32 w, f32 h, b32 touch);
+
 // ---- game ----
 
 typedef enum {
@@ -200,6 +242,7 @@ typedef enum {
   WC_MODE_PLAYING,
   WC_MODE_PAUSED,
   WC_MODE_INVENTORY,
+  WC_MODE_SKY,
   WC_MODE_SETTINGS,
   WC_MODE_ERROR,
 } WcMode;
@@ -219,7 +262,7 @@ typedef struct {
 #define WC_TOAST_MAX 96
 #define WC_SETTINGS_SLIDERS 9
 #define WC_SETTINGS_DROPDOWNS 4
-#define WC_UI_BUTTONS 8
+#define WC_UI_BUTTONS 24
 
 typedef enum {
   WC_SLIDER_RENDER_DISTANCE,
@@ -253,6 +296,7 @@ typedef struct {
   WcWorld world;
   WcRenderer renderer;
   WcEntities ents;
+  WcMobs mobs;
   WcAudio audio;
   GpuTexture *icons; // per block id
   u8 *icon_pixels;   // app_init only: rasterised icons awaiting upload, on main's temp arena
@@ -271,7 +315,16 @@ typedef struct {
   u8 *hotbar;
   u32 selected;
   WcRayHit target;
-  f32 break_cd, place_cd;
+  f32 break_cd, place_cd, attack_cd;
+  f32 health, hurt_flash, regen_t;
+  b32 survival; // placing spends gathered blocks; off is the old creative mode
+  u32 *gathered; // per block id: blocks the player has broken and not yet placed
+  // ui theme: the active device class's profile, from assets/ui_theme.hzt once loaded
+  WcUiProfile theme;
+  HzHandleT(WcUiThemeAsset) theme_asset;
+  WcDeviceClass device, device_applied;
+  b32 device_forced, theme_applied, theme_ready;
+  b32 time_hold, sky_drag; // the sky panel: time stopped, the clock hand being dragged
   b32 show_debug, hide_hud, screenshot_requested;
   f32 eye_sky;
   f32 fps, fps_time;
@@ -324,11 +377,19 @@ typedef struct {
   u32 forced_seed;
 } WcGame;
 
+void wc_theme_init(WcGame *g);
+void wc_theme_update(WcGame *g);
 void wc_game_toast(WcGame *g, const char *text);
 void wc_game_apply_settings(WcGame *g);
 void wc_game_new_world(WcGame *g);
 void wc_break_block(WcGame *g, WcRayHit h);
 void wc_place_block(WcGame *g, WcRayHit h);
+// one frame of health, regeneration, enemy simulation and damage taken
+void wc_survival_update(WcGame *g, f32 dt);
+// back to the spawn point with full health
+void wc_game_die(WcGame *g);
+// left click spent on an enemy in reach
+b32 wc_player_attack(WcGame *g, WcV3d eye, v3 fwd);
 
 // one playing frame of touch input: finger roles, stick, look, taps and buttons
 void wc_touch_update(WcGame *g, f32 dt);
@@ -339,6 +400,9 @@ b32 wc_touch_portrait(const WcGame *g);
 b32 wc_touch_stick_active(const WcTouch *t);
 // pushed to the rim while mostly forward, like minecraft's "sprint using the joystick"
 b32 wc_touch_sprinting(const WcTouch *t);
+// the sky panel and the time keys: creative mode, or the F3 debug view
+b32 wc_sky_allowed(const WcGame *g);
+void wc_game_set_hour(WcGame *g, f32 hour);
 void wc_game_lock(WcGame *g);
 void wc_game_set_mode(WcGame *g, WcMode m);
 void wc_game_select(WcGame *g, u32 slot);

@@ -45,6 +45,11 @@ void wc_game_lock(WcGame *g) {
   g->mode = WC_MODE_PLAYING;
 }
 
+b32 wc_sky_allowed(const WcGame *g) { return !g->survival || g->show_debug; }
+
+// hour 0..24 on the clock; day_time 0 is 06:00
+void wc_game_set_hour(WcGame *g, f32 hour) { g->day_time = m_fmodf((hour - 6.0f) / 24.0f + 48.0f, 1.0f); }
+
 void wc_game_select(WcGame *g, u32 slot) {
   g->selected = slot;
   wc_game_toast(g, wc_block_label[g->hotbar[slot]]);
@@ -75,6 +80,9 @@ hz_internal void wc_start_world(WcGame *g) {
   g->player.pitch = -0.05f;
   log_info("webcraft: world seed %", fmt_u32(g->seed));
   g->water_count = 0;
+  g->health = WC_PLAYER_MAX_HEALTH;
+  g->hurt_flash = 0;
+  wc_mobs_clear(&g->mobs);
   g->started = false;
   g->spawn_ready = false;
   g->ready_frames = 0;
@@ -85,6 +93,7 @@ hz_internal void wc_start_world(WcGame *g) {
 
 void wc_game_new_world(WcGame *g) {
   wc_edits_clear(&g->edits);
+  mem_zero(g->gathered, sizeof(u32) * WC_BLOCK_IDS);
   g->seed = random_u32(&g->rng) & 0x7fffffffu;
   mem_cpy(g->hotbar, wc_default_hotbar, WC_HOTBAR_SLOTS);
   g->day_time = 0.08f;
@@ -150,6 +159,7 @@ void wc_break_block(WcGame *g, WcRayHit h) {
   if (h.id == B_BEDROCK) return;
   WcWorld *w = &g->world;
   if (!wc_world_set_block(w, h.x, h.y, h.z, B_AIR, true)) return;
+  if (g->gathered[h.id] < 999) g->gathered[h.id]++;
   wc_entities_spawn_break(&g->ents, h.id, h.x, h.y, h.z);
   wc_audio_break(&g->audio, h.id);
   // plants, torches and cactus need the block below them
@@ -166,6 +176,10 @@ void wc_break_block(WcGame *g, WcRayHit h) {
 void wc_place_block(WcGame *g, WcRayHit h) {
   u8 id = g->hotbar[g->selected];
   wc_entities_trigger_swing(&g->ents);
+  if (g->survival && g->gathered[id] == 0) {
+    wc_game_toast(g, "Break some of these blocks first");
+    return;
+  }
   i32 x = h.x + h.nx, y = h.y + h.ny, z = h.z + h.nz;
   // clicking a replaceable block (grass, flowers) replaces it directly
   if (wc_replaceable[h.id] && h.id != B_WATER) {
@@ -183,6 +197,7 @@ void wc_place_block(WcGame *g, WcRayHit h) {
     if (!wc_occludes[below] && below != id && below != B_CACTUS) return;
   }
   if (!wc_world_set_block(w, x, y, z, id, true)) return;
+  if (g->survival && g->gathered[id] > 0) g->gathered[id]--;
   wc_audio_place(&g->audio, id);
   if (id == B_WATER) wc_schedule_water(g, x, y, z, true);
 }
@@ -194,8 +209,10 @@ hz_internal f32 wc_grand(WcGame *g) { return random_f32(&g->rng); }
 hz_internal void wc_update_weather(WcGame *g, f32 dt) {
   if (g->settings.weather == WC_WEATHER_CLEAR) {
     g->rain_target = 0;
-  } else if (g->settings.weather == WC_WEATHER_RAIN) {
+  } else if (g->settings.weather == WC_WEATHER_RAIN || g->settings.weather == WC_WEATHER_SNOW) {
     g->rain_target = 1;
+  } else if (g->settings.weather == WC_WEATHER_DRIZZLE) {
+    g->rain_target = 0.5f;
   } else {
     g->weather_timer -= dt;
     if (g->weather_timer <= 0) {
@@ -213,6 +230,7 @@ hz_internal void wc_update_weather(WcGame *g, f32 dt) {
     WcColumnSample c = wc_sample_column(&g->world.terrain, wc_floor_i(p.x), wc_floor_i(p.z));
     f64 cold_t = c.temp - m_max(0.0, m_max((f64)c.height, p.y) - 95) * 0.014;
     g->coldness = (f32)wc_clamp((-0.3 - cold_t) / 0.2, 0, 1);
+    if (g->settings.weather == WC_WEATHER_SNOW) g->coldness = 1;
   }
   g->snow += (g->coldness - g->snow) * (1 - m_expf(-dt / 3));
   f32 falling = g->rain > 0.35f ? 1.0f : 0.0f;
@@ -253,6 +271,15 @@ hz_internal void wc_handle_input(WcGame *g, f32 dt) {
     else if (wc_pressed(g, KEY_ESCAPE)) wc_game_set_mode(g, WC_MODE_PAUSED);
     return;
   }
+  if (g->mode == WC_MODE_SKY) {
+    g->time_scale = (g->time_hold || g->sky_drag) ? 0.0f : 1.0f;
+    if (wc_pressed(g, KEY_C) || wc_pressed(g, KEY_ESCAPE)) {
+      g->sky_drag = false;
+      if (wc_pressed(g, KEY_C)) wc_game_lock(g);
+      else wc_game_set_mode(g, WC_MODE_PAUSED);
+    }
+    return;
+  }
   if (g->mode == WC_MODE_SETTINGS) {
     if (wc_pressed(g, KEY_ESCAPE)) {
       wc_game_apply_settings(g);
@@ -279,12 +306,21 @@ hz_internal void wc_handle_input(WcGame *g, f32 dt) {
   if (wc_pressed(g, KEY_F3)) g->show_debug = !g->show_debug;
   if (wc_pressed(g, KEY_F2)) g->screenshot_requested = true;
   if (wc_pressed(g, KEY_F1)) g->hide_hud = !g->hide_hud;
+  if (wc_pressed(g, KEY_F4)) {
+    g->survival = !g->survival;
+    wc_game_toast(g, g->survival ? "Survival: placing spends blocks" : "Creative: unlimited blocks");
+  }
   if (wc_pressed(g, KEY_E)) {
     wc_game_set_mode(g, WC_MODE_INVENTORY);
     return;
   }
-  g->time_scale = 1;
-  if (wc_down(g, KEY_T)) g->time_scale = (wc_down(g, KEY_LEFT_SHIFT) || wc_down(g, KEY_RIGHT_SHIFT)) ? -36.0f : 36.0f;
+  g->time_scale = g->time_hold ? 0.0f : 1.0f;
+  if (wc_pressed(g, KEY_C)) {
+    if (wc_sky_allowed(g)) wc_game_set_mode(g, WC_MODE_SKY);
+    else wc_game_toast(g, "Sky controls: creative mode (F4) or debug view (F3)");
+    return;
+  }
+  if (wc_sky_allowed(g) && wc_down(g, KEY_T)) g->time_scale = (wc_down(g, KEY_LEFT_SHIFT) || wc_down(g, KEY_RIGHT_SHIFT)) ? -36.0f : 36.0f;
 
   // a touch also drives the ui's left button: in touch play the fingers act, not the mouse buttons
   if (g->touch_mode) {
@@ -293,8 +329,10 @@ hz_internal void wc_handle_input(WcGame *g, f32 dt) {
   }
   g->break_cd -= dt;
   g->place_cd -= dt;
+  g->attack_cd -= dt;
   b32 click_l = wc_pressed(g, MOUSE_LEFT), click_r = wc_pressed(g, MOUSE_RIGHT), click_m = wc_pressed(g, MOUSE_MIDDLE);
-  if (g->target.hit) {
+  b32 on_mob = click_l && wc_player_attack(g, wc_player_eye(&g->player), wc_player_forward(&g->player));
+  if (g->target.hit && !on_mob) {
     if (click_l || (wc_down(g, MOUSE_LEFT) && g->break_cd <= 0)) {
       wc_break_block(g, g->target);
       g->break_cd = click_l ? 0.3f : 0.22f;
@@ -409,6 +447,8 @@ hz_internal void wc_update_debug_text(WcGame *g) {
   sb_append_format(&sb, "Draw calls: % + shadow %  VRAM(mesh): % MB\n", fmt_u32(g->renderer.stats.draw_calls),
                    fmt_u32(g->renderer.stats.shadow_draw_calls),
                    fmt_f32_p((f32)(g->meshes.quads_used * WC_QUAD_BYTES) / 1048576.0f, 1));
+  sb_append_format(&sb, "Health: %  Mobs: %  Mode: %\n", fmt_f32_p(g->health, 1), fmt_u32(g->mobs.count),
+                   fmt_cstr(g->survival ? "survival" : "creative"));
   sb_append_format(&sb, "Seed: %", fmt_u32(g->seed));
   if (g->target.hit)
     sb_append_format(&sb, "\nTarget: % @ % % %", fmt_cstr(wc_block_label[g->target.id]), fmt_i32(g->target.x),
@@ -509,6 +549,8 @@ hz_internal void wc_game_update(WcGame *g, AppMemory *memory) {
     WcPlayerInput pin = wc_player_input(g);
     wc_player_update(p, dt, &pin, &g->world, g->elapsed);
   }
+  wc_survival_update(g, dt);
+  wc_theme_update(g);
   g->water_timer += dt;
   if (g->water_timer > 0.15f && g->water_count) {
     g->water_timer = 0;
@@ -716,6 +758,7 @@ hz_internal void wc_cmd_mode(const HzCommandCtx *ctx, void *user) {
   if (str_equal(a, STR_FROM_CSTR("menu"))) g->mode = WC_MODE_MENU;
   else if (str_equal(a, STR_FROM_CSTR("paused"))) g->mode = WC_MODE_PAUSED;
   else if (str_equal(a, STR_FROM_CSTR("inventory"))) g->mode = WC_MODE_INVENTORY;
+  else if (str_equal(a, STR_FROM_CSTR("sky"))) g->mode = WC_MODE_SKY;
   else if (str_equal(a, STR_FROM_CSTR("settings"))) {
     g->settings_return = WC_MODE_MENU;
     g->mode = WC_MODE_SETTINGS;
@@ -742,6 +785,64 @@ hz_internal void wc_cmd_setblock(const HzCommandCtx *ctx, void *user) {
   if (wc_arg_f32(ctx->args, "x", &x) && wc_arg_f32(ctx->args, "y", &y) && wc_arg_f32(ctx->args, "z", &z) &&
       wc_arg_f32(ctx->args, "id", &id) && id >= 0 && id < B_COUNT)
     wc_world_set_block(&g->world, (i32)x, (i32)y, (i32)z, (u8)id, true);
+}
+
+// wc_survival:0|1
+hz_internal void wc_cmd_survival(const HzCommandCtx *ctx, void *user) {
+  WcGame *g = user;
+  g->survival = !(ctx->args && ctx->args[0] == '0');
+}
+
+// wc_mob:<dist>: an enemy that far ahead of the player, on the ground
+hz_internal void wc_cmd_mob(const HzCommandCtx *ctx, void *user) {
+  WcGame *g = user;
+  f64 d = 4;
+  cstr_to_f64(ctx->args, &d);
+  WcPlayer *p = &g->player;
+  v3 f = wc_player_forward(p);
+  WcV3d at = {p->pos.x + f.x * d, p->pos.y + 1, p->pos.z + f.z * d};
+  i32 bx = wc_floor_i(at.x), bz = wc_floor_i(at.z);
+  i32 y = wc_floor_i(at.y);
+  while (y > 1 && !wc_solid[wc_world_block(&g->world, bx, y - 1, bz)]) y--;
+  wc_mobs_spawn_at(&g->mobs, (WcV3d){at.x, y + 0.001, at.z});
+}
+
+// wc_health:<n>
+hz_internal void wc_cmd_health(const HzCommandCtx *ctx, void *user) {
+  WcGame *g = user;
+  f64 v = 0;
+  if (cstr_to_f64(ctx->args, &v)) g->health = (f32)v;
+}
+
+// wc_time:<hour 0..24>
+hz_internal void wc_cmd_time(const HzCommandCtx *ctx, void *user) {
+  WcGame *g = user;
+  f64 h = 0;
+  if (cstr_to_f64(ctx->args, &h)) wc_game_set_hour(g, (f32)h);
+}
+
+// wc_weather:auto|clear|drizzle|rain|snow
+hz_internal void wc_cmd_weather(const HzCommandCtx *ctx, void *user) {
+  WcGame *g = user;
+  String a = cstr_to_str(ctx->args);
+  g->scripted = true;
+  if (str_equal(a, STR_FROM_CSTR("clear"))) g->settings.weather = WC_WEATHER_CLEAR;
+  else if (str_equal(a, STR_FROM_CSTR("drizzle"))) g->settings.weather = WC_WEATHER_DRIZZLE;
+  else if (str_equal(a, STR_FROM_CSTR("rain"))) g->settings.weather = WC_WEATHER_RAIN;
+  else if (str_equal(a, STR_FROM_CSTR("snow"))) g->settings.weather = WC_WEATHER_SNOW;
+  else g->settings.weather = WC_WEATHER_AUTO;
+}
+
+// wc_device:auto|desktop|tablet|phone_l|phone_p
+hz_internal void wc_cmd_device(const HzCommandCtx *ctx, void *user) {
+  WcGame *g = user;
+  String a = cstr_to_str(ctx->args);
+  g->device_forced = true;
+  if (str_equal(a, STR_FROM_CSTR("tablet"))) g->device = WC_DEVICE_TABLET;
+  else if (str_equal(a, STR_FROM_CSTR("phone_l"))) g->device = WC_DEVICE_PHONE_LANDSCAPE;
+  else if (str_equal(a, STR_FROM_CSTR("phone_p"))) g->device = WC_DEVICE_PHONE_PORTRAIT;
+  else if (str_equal(a, STR_FROM_CSTR("desktop"))) g->device = WC_DEVICE_DESKTOP;
+  else g->device_forced = false;
 }
 
 // css radial-gradient(ellipse at center, rgba(0,0,0,.25), rgba(0,0,0,.6)), stretched over the screen
@@ -789,6 +890,7 @@ HZ_APP_API void app_init(AppMemory *memory) {
   g->input = input_init();
   g->assets = asset_system_create(NULL);
   g->ui = ui_create(NULL, g->assets);
+  wc_theme_init(g);
   g->rng = random_create_type(RANDOM_PCG32, os_time_unix_ms());
   wc_settings_defaults(&g->settings);
   g->renderer.settings = wc_settings_render(&g->settings);
@@ -800,6 +902,11 @@ HZ_APP_API void app_init(AppMemory *memory) {
   g->icon_pixels = NULL;
   g->scrim = wc_make_scrim();
   wc_entities_init(&g->ents, a, os_time_unix_ms());
+  wc_mobs_init(&g->mobs, a, os_time_unix_ms() ^ 0x9e3779b9u);
+  g->ents.mobs = &g->mobs;
+  g->gathered = ALLOC_ARRAY(a, u32, WC_BLOCK_IDS);
+  g->health = WC_PLAYER_MAX_HEALTH;
+  g->survival = true;
   wc_audio_init(&g->audio, a);
   wc_edits_init(&g->edits);
   wc_mesh_store_init(&g->meshes, a);
@@ -831,6 +938,12 @@ HZ_APP_API void app_init(AppMemory *memory) {
   hz_command_register("wc_setblock", wc_cmd_setblock, g);
   hz_command_register("wc_seed", wc_cmd_seed, g);
   hz_command_register("wc_hud", wc_cmd_hud, g);
+  hz_command_register("wc_device", wc_cmd_device, g);
+  hz_command_register("wc_time", wc_cmd_time, g);
+  hz_command_register("wc_weather", wc_cmd_weather, g);
+  hz_command_register("wc_survival", wc_cmd_survival, g);
+  hz_command_register("wc_mob", wc_cmd_mob, g);
+  hz_command_register("wc_health", wc_cmd_health, g);
 }
 
 HZ_APP_API void app_update_and_render(AppMemory *memory) {

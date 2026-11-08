@@ -1,0 +1,576 @@
+type WcUiThemeAsset
+version 1
+---
+profiles 4
+  device WC_DEVICE_DESKTOP
+  scale 1.0
+  text
+      r 242
+      g 242
+      b 242
+      a 255
+  muted
+      r 169
+      g 176
+      b 189
+      a 255
+  accent
+      r 127
+      g 211
+      b 107
+      a 255
+  panel
+      r 12
+      g 14
+      b 20
+      a 184
+  panel_border
+      r 255
+      g 255
+      b 255
+      a 31
+  button
+      r 255
+      g 255
+      b 255
+      a 20
+  button_hover
+      r 255
+      g 255
+      b 255
+      a 41
+  button_border
+      r 255
+      g 255
+      b 255
+      a 36
+  inset
+      r 255
+      g 255
+      b 255
+      a 20
+  popup
+      r 27
+      g 30
+      b 37
+      a 250
+  primary_top
+      r 98
+      g 176
+      b 79
+      a 255
+  primary_bottom
+      r 63
+      g 138
+      b 51
+      a 255
+  primary_top_hover
+      r 111
+      g 195
+      b 91
+      a 255
+  primary_bottom_hover
+      r 71
+      g 154
+      b 58
+      a 255
+  text_outline
+      r 0
+      g 0
+      b 0
+      a 170
+  text_outline_width 1.0
+  hp_fill
+      r 216
+      g 64
+      b 64
+      a 255
+  hp_fill_low
+      r 255
+      g 120
+      b 60
+      a 255
+  hp_back
+      r 10
+      g 12
+      b 16
+      a 160
+  hp_border
+      r 255
+      g 255
+      b 255
+      a 40
+  hp_low_threshold 0.3
+  hp_width 220.0
+  hp_height 10.0
+  hp_radius 5.0
+  hp_border_width 1.0
+  hotbar_bg
+      r 10
+      g 12
+      b 16
+      a 140
+  hotbar_border
+      r 255
+      g 255
+      b 255
+      a 26
+  slot_bg
+      r 255
+      g 255
+      b 255
+      a 15
+  slot_selected_bg
+      r 255
+      g 255
+      b 255
+      a 41
+  slot_border
+      r 255
+      g 255
+      b 255
+      a 20
+  slot_selected_border
+      r 255
+      g 255
+      b 255
+      a 255
+  slot_size 50.0
+  slot_radius 7.0
+  hotbar_radius 10.0
+  slot_border_width 2.0
+  hurt_flash
+      r 200
+      g 20
+      b 20
+      a 90
+
+  device WC_DEVICE_TABLET
+  scale 1.15
+  text
+      r 242
+      g 242
+      b 242
+      a 255
+  muted
+      r 169
+      g 176
+      b 189
+      a 255
+  accent
+      r 127
+      g 211
+      b 107
+      a 255
+  panel
+      r 12
+      g 14
+      b 20
+      a 184
+  panel_border
+      r 255
+      g 255
+      b 255
+      a 31
+  button
+      r 255
+      g 255
+      b 255
+      a 20
+  button_hover
+      r 255
+      g 255
+      b 255
+      a 41
+  button_border
+      r 255
+      g 255
+      b 255
+      a 36
+  inset
+      r 255
+      g 255
+      b 255
+      a 20
+  popup
+      r 27
+      g 30
+      b 37
+      a 250
+  primary_top
+      r 98
+      g 176
+      b 79
+      a 255
+  primary_bottom
+      r 63
+      g 138
+      b 51
+      a 255
+  primary_top_hover
+      r 111
+      g 195
+      b 91
+      a 255
+  primary_bottom_hover
+      r 71
+      g 154
+      b 58
+      a 255
+  text_outline
+      r 0
+      g 0
+      b 0
+      a 170
+  text_outline_width 1.0
+  hp_fill
+      r 216
+      g 64
+      b 64
+      a 255
+  hp_fill_low
+      r 255
+      g 120
+      b 60
+      a 255
+  hp_back
+      r 10
+      g 12
+      b 16
+      a 160
+  hp_border
+      r 255
+      g 255
+      b 255
+      a 40
+  hp_low_threshold 0.3
+  hp_width 240.0
+  hp_height 12.0
+  hp_radius 5.0
+  hp_border_width 1.0
+  hotbar_bg
+      r 10
+      g 12
+      b 16
+      a 140
+  hotbar_border
+      r 255
+      g 255
+      b 255
+      a 26
+  slot_bg
+      r 255
+      g 255
+      b 255
+      a 15
+  slot_selected_bg
+      r 255
+      g 255
+      b 255
+      a 41
+  slot_border
+      r 255
+      g 255
+      b 255
+      a 20
+  slot_selected_border
+      r 255
+      g 255
+      b 255
+      a 255
+  slot_size 56.0
+  slot_radius 7.0
+  hotbar_radius 10.0
+  slot_border_width 2.0
+  hurt_flash
+      r 200
+      g 20
+      b 20
+      a 90
+
+  device WC_DEVICE_PHONE_LANDSCAPE
+  scale 1.0
+  text
+      r 242
+      g 242
+      b 242
+      a 255
+  muted
+      r 169
+      g 176
+      b 189
+      a 255
+  accent
+      r 127
+      g 211
+      b 107
+      a 255
+  panel
+      r 12
+      g 14
+      b 20
+      a 184
+  panel_border
+      r 255
+      g 255
+      b 255
+      a 31
+  button
+      r 255
+      g 255
+      b 255
+      a 20
+  button_hover
+      r 255
+      g 255
+      b 255
+      a 41
+  button_border
+      r 255
+      g 255
+      b 255
+      a 36
+  inset
+      r 255
+      g 255
+      b 255
+      a 20
+  popup
+      r 27
+      g 30
+      b 37
+      a 250
+  primary_top
+      r 98
+      g 176
+      b 79
+      a 255
+  primary_bottom
+      r 63
+      g 138
+      b 51
+      a 255
+  primary_top_hover
+      r 111
+      g 195
+      b 91
+      a 255
+  primary_bottom_hover
+      r 71
+      g 154
+      b 58
+      a 255
+  text_outline
+      r 0
+      g 0
+      b 0
+      a 170
+  text_outline_width 1.0
+  hp_fill
+      r 216
+      g 64
+      b 64
+      a 255
+  hp_fill_low
+      r 255
+      g 120
+      b 60
+      a 255
+  hp_back
+      r 10
+      g 12
+      b 16
+      a 160
+  hp_border
+      r 255
+      g 255
+      b 255
+      a 40
+  hp_low_threshold 0.3
+  hp_width 180.0
+  hp_height 10.0
+  hp_radius 5.0
+  hp_border_width 1.0
+  hotbar_bg
+      r 10
+      g 12
+      b 16
+      a 140
+  hotbar_border
+      r 255
+      g 255
+      b 255
+      a 26
+  slot_bg
+      r 255
+      g 255
+      b 255
+      a 15
+  slot_selected_bg
+      r 255
+      g 255
+      b 255
+      a 41
+  slot_border
+      r 255
+      g 255
+      b 255
+      a 20
+  slot_selected_border
+      r 255
+      g 255
+      b 255
+      a 255
+  slot_size 44.0
+  slot_radius 7.0
+  hotbar_radius 10.0
+  slot_border_width 2.0
+  hurt_flash
+      r 200
+      g 20
+      b 20
+      a 90
+
+  device WC_DEVICE_PHONE_PORTRAIT
+  scale 1.0
+  text
+      r 242
+      g 242
+      b 242
+      a 255
+  muted
+      r 169
+      g 176
+      b 189
+      a 255
+  accent
+      r 127
+      g 211
+      b 107
+      a 255
+  panel
+      r 12
+      g 14
+      b 20
+      a 184
+  panel_border
+      r 255
+      g 255
+      b 255
+      a 31
+  button
+      r 255
+      g 255
+      b 255
+      a 20
+  button_hover
+      r 255
+      g 255
+      b 255
+      a 41
+  button_border
+      r 255
+      g 255
+      b 255
+      a 36
+  inset
+      r 255
+      g 255
+      b 255
+      a 20
+  popup
+      r 27
+      g 30
+      b 37
+      a 250
+  primary_top
+      r 98
+      g 176
+      b 79
+      a 255
+  primary_bottom
+      r 63
+      g 138
+      b 51
+      a 255
+  primary_top_hover
+      r 111
+      g 195
+      b 91
+      a 255
+  primary_bottom_hover
+      r 71
+      g 154
+      b 58
+      a 255
+  text_outline
+      r 0
+      g 0
+      b 0
+      a 170
+  text_outline_width 1.0
+  hp_fill
+      r 216
+      g 64
+      b 64
+      a 255
+  hp_fill_low
+      r 255
+      g 120
+      b 60
+      a 255
+  hp_back
+      r 10
+      g 12
+      b 16
+      a 160
+  hp_border
+      r 255
+      g 255
+      b 255
+      a 40
+  hp_low_threshold 0.3
+  hp_width 160.0
+  hp_height 10.0
+  hp_radius 5.0
+  hp_border_width 1.0
+  hotbar_bg
+      r 10
+      g 12
+      b 16
+      a 140
+  hotbar_border
+      r 255
+      g 255
+      b 255
+      a 26
+  slot_bg
+      r 255
+      g 255
+      b 255
+      a 15
+  slot_selected_bg
+      r 255
+      g 255
+      b 255
+      a 41
+  slot_border
+      r 255
+      g 255
+      b 255
+      a 20
+  slot_selected_border
+      r 255
+      g 255
+      b 255
+      a 255
+  slot_size 40.0
+  slot_radius 7.0
+  hotbar_radius 10.0
+  slot_border_width 2.0
+  hurt_flash
+      r 200
+      g 20
+      b 20
+      a 90
+

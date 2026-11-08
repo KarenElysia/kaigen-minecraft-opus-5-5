@@ -14,6 +14,8 @@
 | `wc_icons.c` | インベントリ用アイソメトリックアイコンを CPU でラスタライズ | UI が使用 |
 | `wc_player.c` | 一人称物理（AABB 対ボクセル、ダッシュ、スニーク、水泳、飛行）、レイキャスト | `wc_world.c` を参照 |
 | `wc_entities.c` | パーティクル、ホタル、手に持ったブロック | G-buffer に描画 |
+| `wc_mobs.c` | 夜の敵「Gloom」（夜に 18〜28 ブロック先へ出現、追跡と近接攻撃、夜明けで燃え尽きる、最大 8 体）、プレイヤーの体力・回復・復活、プレイヤーの攻撃判定 | `wc_game.c` が毎フレーム `wc_survival_update` を呼ぶ。描画は `wc_entities.c`（箱の組み合わせ） |
+| `wc_theme.c` | UI テーマ: 端末区分の判定、既定値、`assets/ui_theme.hzt` の読み込みと適用 | `wc_ui.c` が `g->theme` を参照。変更方法は UI_THEME.md |
 | `wc_audio.c` | 手続き効果音（破壊・設置・足音・水しぶき）、雷、雨 | エンジンの `procgen/pg_audio.h` |
 | `wc_ui.c` | メニュー、設定、HUD、インベントリ、統計パネル | エンジン UI |
 | `wc_touch.c` | モバイルのタッチ操作 | `wc_ui.c` のボタン配置 |
@@ -22,5 +24,18 @@
 
 ## スクリプトコマンド（`--commands` 用）
 
-`wc_game.c` が登録: `wc_view`（位置・向き・時刻・飛行・スケール）、`wc_play`、`wc_mode`、`wc_preset`、`wc_setblock`、`wc_seed`、`wc_hud`。
+`wc_game.c` が登録: `wc_view`（位置・向き・時刻・飛行・スケール）、`wc_play`、`wc_mode`、`wc_preset`、`wc_setblock`、`wc_seed`、`wc_hud`、`wc_survival`（0/1）、`wc_mob`（前方へ敵を出す）、`wc_health`、`wc_time`（0〜24 時）、`wc_weather`（auto/clear/drizzle/rain/snow）、`wc_device`（auto/desktop/tablet/phone_l/phone_p）。`wc_mode` は `sky` も受ける。
 定点スクリーンショットの検証に使う。
+
+## サバイバル（Phase 3）
+
+- 既定は生存モード（F4 で創造モードと切替）。ブロックを壊すと `gathered[id]` が増え、置くと 1 減る。0 のブロックは置けない。数はホットバーの枠の右下に出る。
+- 体力は 20。敵の近接攻撃は 3 ダメージで 1 秒に 1 回。6 秒ダメージを受けないと毎秒 0.5 回復する。体力が 0 になるとスポーン地点で全快して復活する（持ち物の減少は未実装）。
+- 敵は体力 10。左クリックで 4 ダメージ（クールダウン 0.4 秒、射程 3.5）。ブロックより手前にいる敵が優先される。
+- 夜は `day_time` が 0.53〜0.97。
+
+## 時間と天気の操作（C キー）
+
+- 時計盤の針をドラッグして時刻を回せる（正午が上、深夜が下）。Dawn / Morning / Noon / Evening / Night / Midnight のプリセットと、時間を止めるボタンがある。
+- 天気は Dynamic（自動）/ Clear / Drizzle / Rain / Snow と、雲量のスライダー。Snow はどのバイオームでも雪にする。
+- 使えるのは創造モード（F4）か F3 のデバッグ表示のときだけ。生存モードでは、T の早送りと設定画面の時刻・天気の項目も同じ条件で隠す。

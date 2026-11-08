@@ -18,6 +18,8 @@ typedef enum {
   WC_WEATHER_AUTO,
   WC_WEATHER_CLEAR,
   WC_WEATHER_RAIN,
+  WC_WEATHER_DRIZZLE,
+  WC_WEATHER_SNOW,
 } WcWeatherMode;
 
 // every user-facing option
