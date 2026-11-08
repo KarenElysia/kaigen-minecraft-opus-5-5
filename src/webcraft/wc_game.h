@@ -15,6 +15,7 @@ typedef struct {
   b32 forward, back, left, right;
   b32 jump, sneak, sprint_key;
   b32 jump_pressed, forward_pressed, fly_pressed;
+  b32 no_fly; // survival: the player cannot fly
   f32 look_dx, look_dy;
   // analog move from the touch stick, strafe right / back positive, length <= 1
   f32 stick_x, stick_z;
@@ -382,6 +383,8 @@ void wc_theme_update(WcGame *g);
 void wc_game_toast(WcGame *g, const char *text);
 void wc_game_apply_settings(WcGame *g);
 void wc_game_new_world(WcGame *g);
+// switches survival / creative and starts a fresh world on the title screen
+void wc_game_set_survival(WcGame *g, b32 survival);
 void wc_break_block(WcGame *g, WcRayHit h);
 void wc_place_block(WcGame *g, WcRayHit h);
 // one frame of health, regeneration, enemy simulation and damage taken

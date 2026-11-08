@@ -52,7 +52,7 @@ void wc_game_set_hour(WcGame *g, f32 hour) { g->day_time = m_fmodf((hour - 6.0f)
 
 void wc_game_select(WcGame *g, u32 slot) {
   g->selected = slot;
-  wc_game_toast(g, wc_block_label[g->hotbar[slot]]);
+  if (g->hotbar[slot] != B_AIR) wc_game_toast(g, wc_block_label[g->hotbar[slot]]);
 }
 
 void wc_game_apply_settings(WcGame *g) {
@@ -96,8 +96,15 @@ void wc_game_new_world(WcGame *g) {
   mem_zero(g->gathered, sizeof(u32) * WC_BLOCK_IDS);
   g->seed = random_u32(&g->rng) & 0x7fffffffu;
   mem_cpy(g->hotbar, wc_default_hotbar, WC_HOTBAR_SLOTS);
+  if (g->survival) mem_zero(g->hotbar, WC_HOTBAR_SLOTS);
   g->day_time = 0.08f;
   wc_start_world(g);
+}
+
+void wc_game_set_survival(WcGame *g, b32 survival) {
+  g->survival = survival;
+  g->time_hold = false;
+  wc_game_new_world(g);
 }
 
 // first update: settings applied, then the world from the scripted or a random seed
@@ -154,12 +161,25 @@ hz_internal void wc_tick_water(WcGame *g) {
   tctx_temp_allocator_end(tmp);
 }
 
+// a gathered cube takes the first empty hotbar slot unless it is already on the bar
+hz_internal void wc_hotbar_collect(WcGame *g, u8 id) {
+  u32 empty = WC_HOTBAR_SLOTS;
+  for (u32 i = 0; i < WC_HOTBAR_SLOTS; i++) {
+    if (g->hotbar[i] == id) return;
+    if (g->hotbar[i] == B_AIR && empty == WC_HOTBAR_SLOTS) empty = i;
+  }
+  if (empty == WC_HOTBAR_SLOTS) return;
+  g->hotbar[empty] = id;
+  if (empty == g->selected) wc_game_toast(g, wc_block_label[id]);
+}
+
 void wc_break_block(WcGame *g, WcRayHit h) {
   wc_entities_trigger_swing(&g->ents);
   if (h.id == B_BEDROCK) return;
   WcWorld *w = &g->world;
   if (!wc_world_set_block(w, h.x, h.y, h.z, B_AIR, true)) return;
   if (g->gathered[h.id] < 999) g->gathered[h.id]++;
+  if (g->survival && wc_shape[h.id] == WC_SHAPE_CUBE) wc_hotbar_collect(g, h.id);
   wc_entities_spawn_break(&g->ents, h.id, h.x, h.y, h.z);
   wc_audio_break(&g->audio, h.id);
   // plants, torches and cactus need the block below them
@@ -175,6 +195,7 @@ void wc_break_block(WcGame *g, WcRayHit h) {
 
 void wc_place_block(WcGame *g, WcRayHit h) {
   u8 id = g->hotbar[g->selected];
+  if (id == B_AIR) return;
   wc_entities_trigger_swing(&g->ents);
   if (g->survival && g->gathered[id] == 0) {
     wc_game_toast(g, "Break some of these blocks first");
@@ -287,6 +308,10 @@ hz_internal void wc_handle_input(WcGame *g, f32 dt) {
     }
     return;
   }
+  if ((g->mode == WC_MODE_MENU || g->mode == WC_MODE_PAUSED) && wc_pressed(g, KEY_F4)) {
+    wc_game_set_survival(g, !g->survival);
+    return;
+  }
   if (g->mode != WC_MODE_PLAYING) return;
   // the platform can drop the lock on its own (escape in a browser, focus loss); touch never takes it
   if (!g->test_play && !g->touch_mode && !os_is_mouse_locked()) {
@@ -307,8 +332,8 @@ hz_internal void wc_handle_input(WcGame *g, f32 dt) {
   if (wc_pressed(g, KEY_F2)) g->screenshot_requested = true;
   if (wc_pressed(g, KEY_F1)) g->hide_hud = !g->hide_hud;
   if (wc_pressed(g, KEY_F4)) {
-    g->survival = !g->survival;
-    wc_game_toast(g, g->survival ? "Survival: placing spends blocks" : "Creative: unlimited blocks");
+    wc_game_set_survival(g, !g->survival);
+    return;
   }
   if (wc_pressed(g, KEY_E)) {
     wc_game_set_mode(g, WC_MODE_INVENTORY);
@@ -369,6 +394,7 @@ hz_internal WcPlayerInput wc_player_input(const WcGame *g) {
       .jump_pressed = wc_pressed(g, KEY_SPACE),
       .forward_pressed = wc_pressed(g, KEY_W),
       .fly_pressed = wc_pressed(g, KEY_F),
+      .no_fly = g->survival,
   };
   if (g->touch_mode) {
     const WcTouch *t = &g->touch;
@@ -733,6 +759,7 @@ hz_internal void wc_cmd_seed(const HzCommandCtx *ctx, void *user) {
   if (g->boot == WC_BOOT_START) return;
   wc_edits_clear(&g->edits);
   mem_cpy(g->hotbar, wc_default_hotbar, WC_HOTBAR_SLOTS);
+  if (g->survival) mem_zero(g->hotbar, WC_HOTBAR_SLOTS);
   g->seed = g->forced_seed;
   wc_start_world(g);
 }
@@ -913,6 +940,7 @@ HZ_APP_API void app_init(AppMemory *memory) {
 
   g->hotbar = ALLOC_ARRAY(a, u8, WC_HOTBAR_SLOTS);
   mem_cpy(g->hotbar, wc_default_hotbar, WC_HOTBAR_SLOTS);
+  if (g->survival) mem_zero(g->hotbar, WC_HOTBAR_SLOTS);
   g->toast = ALLOC_ARRAY(a, char, WC_TOAST_MAX);
   g->debug_text = ALLOC_ARRAY(a, char, 1024);
   g->water_q = ALLOC_ARRAY(a, WcWaterCell, WC_WATER_QUEUE_MAX);

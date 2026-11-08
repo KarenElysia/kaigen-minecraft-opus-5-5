@@ -95,8 +95,9 @@ force_inline f32 *wc_vaxis(v3 *v, u32 axis) { return axis == 0 ? &v->x : axis ==
 
 void wc_player_update(WcPlayer *p, f32 dt, const WcPlayerInput *in, const WcWorld *w, f32 now) {
   // toggles: double-tap space to fly, F to fly, double-tap W to sprint
+  if (in->no_fly) p->flying = false;
   if (in->jump_pressed) {
-    if (now - p->last_space < 0.3f) {
+    if (!in->no_fly && now - p->last_space < 0.3f) {
       p->flying = !p->flying;
       p->vel.y = 0;
       p->last_space = -1;
@@ -104,7 +105,7 @@ void wc_player_update(WcPlayer *p, f32 dt, const WcPlayerInput *in, const WcWorl
       p->last_space = now;
     }
   }
-  if (in->fly_pressed) {
+  if (in->fly_pressed && !in->no_fly) {
     p->flying = !p->flying;
     p->vel.y = 0;
   }

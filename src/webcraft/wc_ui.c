@@ -232,6 +232,8 @@ hz_internal void wc_menu_screen(WcGame *g) {
       ui_element({.layout = {.margin = {.bottom = compact ? 6 : 12}}}) {
         wc_muted(th, "Shaders Edition \xe2\x80\x94 a voxel sandbox", 14);
       }
+      wc_muted(th, g->survival ? "Mode: Survival \xc2\xb7 F4 switches (starts a new world)"
+                               : "Mode: Creative \xc2\xb7 F4 switches (starts a new world)", 13);
       const char *play = g->mode == WC_MODE_PAUSED ? "Resume" : g->touch_mode ? "Tap to Play" : "Click to Play";
       if (wc_button(g, ui_id("PlayBtn"), play, WC_BTN_PLAY, true, true))
         wc_game_lock(g);
@@ -839,16 +841,17 @@ hz_internal void wc_hud(WcGame *g) {
                   .border = {.color = WC_C(sel ? th->slot_selected_border : th->slot_border),
                              .width = ui_border_outside(th->slot_border_width)},
                   .shadow = sel ? (HzUIShadow){.color = {255, 255, 255, 64}, .blur = 12} : (HzUIShadow){0}}) {
-        ui_element({.layout = {.sizing = {.width = ui_sizing_fixed(th->slot_size * 0.8f),
-                                        .height = ui_sizing_fixed(th->slot_size * 0.8f)}},
-                    .image = {.texture = g->icons[g->hotbar[i]]},
-                    .aspect_ratio = {1.0f}}) {}
+        if (g->hotbar[i] != B_AIR)
+          ui_element({.layout = {.sizing = {.width = ui_sizing_fixed(th->slot_size * 0.8f),
+                                            .height = ui_sizing_fixed(th->slot_size * 0.8f)}},
+                      .image = {.texture = g->icons[g->hotbar[i]]},
+                      .aspect_ratio = {1.0f}}) {}
         ui_element({.floating = {.attach_to = UI_ATTACH_TO_PARENT, .offset = {4, 1}}}) {
           Allocator fa = wc_frame_alloc();
           ui_text(wc_uistr(str_format(&fa, "%", fmt_u32(i + 1))),
                   ui_text_config({.fontSize = 10, .textColor = {255, 255, 255, 140}}));
         }
-        if (g->survival && g->gathered[g->hotbar[i]] > 0) {
+        if (g->survival && g->hotbar[i] != B_AIR) {
           ui_element({.floating = {.attach_to = UI_ATTACH_TO_PARENT,
                                    .attach_points = {.element = UI_ATTACH_POINT_RIGHT_BOTTOM,
                                                      .parent = UI_ATTACH_POINT_RIGHT_BOTTOM},
