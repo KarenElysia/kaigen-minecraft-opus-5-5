@@ -465,6 +465,7 @@ typedef struct {
   f32 frame_period_ms;  // frame interval while not cpu-bound: the cadence of vsync, the browser or the gpu
   f32 frame_cpu_ms;     // last frame: update start to the end of its job phase
   f32 main_ms;          // main lane's update + render time
+  f32 gpu_group_ms[WC_GPU_GROUP_COUNT]; // per stage, smoothed
   f32 gpu_ms;           // whole-frame gpu time, smoothed; 0 where gpu timers are unavailable
   WcWaterCell *water_q;
   u32 water_count;

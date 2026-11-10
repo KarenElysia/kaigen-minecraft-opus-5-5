@@ -42,6 +42,7 @@
 
 - 時計盤の針をドラッグして時刻を回せる（正午が上、深夜が下）。Dawn / Morning / Noon / Evening / Night / Midnight のプリセットと、時間を止めるボタンがある。
 - 天気は Dynamic（自動）/ Clear / Drizzle / Rain / Snow と、雲量のスライダー。Snow はどのバイオームでも雪にする。
+- F3 のデバッグ表示の下半分は「パス別の内訳」（`WC_GPU_*` の 12 段階ごとに GPU 時間、描画数、三角形数）。描画数と三角形数は `wc_count_draw`（`wc_render.c`）が数え、GPU 時間は `wc_render_gpu_times` が `end_ms` の差で配分する。UI の描画はエンジン側なので数えない。
 - 使えるのは創造モード（F4）か F3 のデバッグ表示のときだけ。生存モードでは、T の早送りと設定画面の時刻・天気の項目も同じ条件で隠す。
 
 ## インベントリとクラフト（Phase 4）

@@ -559,6 +559,9 @@ hz_internal void wc_auto_tune(WcGame *g, f32 dt) {
 #define WC_COMPASS_POINTS 8
 hz_internal const char *const WC_COMPASS[WC_COMPASS_POINTS] = {"N", "NW", "W", "SW", "S", "SE", "E", "NE"};
 
+hz_internal const char *const WC_GPU_NAMES[WC_GPU_GROUP_COUNT] = {"Sky",   "Shadow", "G-buffer", "SSAO", "Clouds", "Deferred",
+                                                                  "Water", "Atmos",  "TAA",      "Bloom", "Final",  "UI"};
+
 hz_internal void wc_update_debug_text(WcGame *g) {
   const WcPlayer *p = &g->player;
   i32 bx = wc_floor_i(p->pos.x), by = wc_floor_i(p->pos.y), bz = wc_floor_i(p->pos.z);
@@ -568,7 +571,7 @@ hz_internal void wc_update_debug_text(WcGame *g) {
   if (yaw_deg < 0) yaw_deg += 360;
   const char *facing = WC_COMPASS[((u32)(yaw_deg / 45.0f + 0.5f)) % WC_COMPASS_POINTS];
   TempAllocator tmp = tctx_temp_allocator_begin(NULL);
-  StringBuilder sb = sb_create(1024, &tmp.allocator);
+  StringBuilder sb = sb_create(2048, &tmp.allocator);
   sb_append_format(&sb, "WebCraft  % fps  cpu % ms (max %)\n", fmt_u32((u32)(g->fps + 0.5f)), fmt_f32_p(g->cpu_ms, 1),
                    fmt_f32_p(g->cpu_max, 1));
   sb_append_format(&sb, "XYZ: % / % / %\n", fmt_f64_p(p->pos.x, 2), fmt_f64_p(p->pos.y, 2), fmt_f64_p(p->pos.z, 2));
@@ -588,6 +591,13 @@ hz_internal void wc_update_debug_text(WcGame *g) {
   sb_append_format(&sb, "Draw calls: % + shadow %  VRAM(mesh): % MB\n", fmt_u32(g->renderer.stats.draw_calls),
                    fmt_u32(g->renderer.stats.shadow_draw_calls),
                    fmt_f32_p((f32)(g->meshes.quads_used * WC_QUAD_BYTES) / 1048576.0f, 1));
+  // where a frame goes: gpu time, draw calls and triangles per stage (the ui's draws are the engine's, not counted)
+  for (u32 i = 0; i < WC_GPU_GROUP_COUNT; i++) {
+    const WcRenderStats *rs = &g->renderer.stats;
+    if (g->gpu_group_ms[i] < 0.005f && rs->pass_draws[i] == 0) continue;
+    sb_append_format(&sb, "  %: % ms  % draws  %K tris\n", fmt_cstr(WC_GPU_NAMES[i]), fmt_f32_p(g->gpu_group_ms[i], 2),
+                     fmt_u32(rs->pass_draws[i]), fmt_u32(rs->pass_tris[i] / 1000));
+  }
   f32 nearest = -1;
   for (u32 i = 0; i < g->mobs.count; i++) {
     f64 mx = g->mobs.items[i].pos.x - p->pos.x, mz = g->mobs.items[i].pos.z - p->pos.z;
@@ -602,7 +612,7 @@ hz_internal void wc_update_debug_text(WcGame *g) {
                      fmt_i32(g->target.y), fmt_i32(g->target.z));
   char *s = sb_get(&sb);
   u32 len = cstr_len(s);
-  u32 n = len < 1023 ? len : 1023;
+  u32 n = len < 2047 ? len : 2047;
   mem_cpy(g->debug_text, s, n);
   g->debug_text[n] = 0;
   tctx_temp_allocator_end(tmp);
@@ -745,8 +755,10 @@ hz_internal void wc_game_update(WcGame *g, AppMemory *memory) {
     TempAllocator gt = tctx_temp_allocator_begin(NULL);
     f32 *groups = ALLOC_ARRAY(&gt.allocator, f32, WC_GPU_GROUP_COUNT);
     f32 gpu_frame = 0;
-    if (wc_render_gpu_times(&g->renderer, groups, &gpu_frame) && gpu_frame > 0)
+    if (wc_render_gpu_times(&g->renderer, groups, &gpu_frame) && gpu_frame > 0) {
       g->gpu_ms = g->gpu_ms > 0 ? g->gpu_ms + (gpu_frame - g->gpu_ms) * 0.1f : gpu_frame;
+      for (u32 i = 0; i < WC_GPU_GROUP_COUNT; i++) g->gpu_group_ms[i] += (groups[i] - g->gpu_group_ms[i]) * 0.1f;
+    }
     tctx_temp_allocator_end(gt);
   }
   f32 cpu = (f32)os_ticks_to_ms(os_time_diff(os_time_now(), cpu0));
@@ -1133,7 +1145,7 @@ HZ_APP_API void app_init(AppMemory *memory) {
 
   wc_game_reset_inventory(g);
   g->toast = ALLOC_ARRAY(a, char, WC_TOAST_MAX);
-  g->debug_text = ALLOC_ARRAY(a, char, 1024);
+  g->debug_text = ALLOC_ARRAY(a, char, 2048);
   g->water_q = ALLOC_ARRAY(a, WcWaterCell, WC_WATER_QUEUE_MAX);
   g->perf_samples = ALLOC_ARRAY(a, f32, WC_PERF_SAMPLES);
   g->sliders = ALLOC_ARRAY(a, UIInteract_Slider, WC_SETTINGS_SLIDERS);

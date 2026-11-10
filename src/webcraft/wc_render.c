@@ -784,6 +784,7 @@ hz_internal b32 wc_cascade_touched(const WcCascadeCache *cc, const WcWorld *w) {
 // ---- passes ----
 
 void wc_render_timer_begin(WcRenderer *r, WcGpuGroup g) {
+  r->cur_group = g;
   if (!r->gpu_timing || r->timer_used >= WC_GPU_TIMERS) return;
   u32 i = r->timer_used++;
   if (i >= r->timer_count) {
@@ -805,13 +806,22 @@ b32 wc_render_gpu_times(WcRenderer *r, f32 *group_ms, f32 *frame_ms) {
   for (u32 g = 0; g < WC_GPU_GROUP_COUNT; g++) group_ms[g] = 0;
   *frame_ms = 0;
   if (!r->gpu_timing || gpu_timer_count() == 0) return false;
-  f32 sum = 0, span = 0;
+  // spans overlap on some gpus, so a stage is charged the time its passes add to the frame's end, not their own length
+  f32 sum = 0, span = 0, prev = 0;
+  b32 first = true;
   for (u32 i = 0; i < r->timer_used; i++) {
-    f32 ms = gpu_timer_result_ms(r->timers[i]);
-    group_ms[r->timer_group[i]] += ms;
-    sum += ms;
+    sum += gpu_timer_result_ms(r->timers[i]);
     GpuTimerSpan sp = gpu_timer_result_span(r->timers[i]);
-    if (sp.valid && sp.end_ms > span) span = sp.end_ms;
+    if (!sp.valid) continue;
+    if (first) {
+      prev = sp.begin_ms;
+      first = false;
+    }
+    if (sp.end_ms > prev) {
+      group_ms[r->timer_group[i]] += sp.end_ms - prev;
+      prev = sp.end_ms;
+    }
+    if (sp.end_ms > span) span = sp.end_ms;
   }
   *frame_ms = span > 0 ? span : sum;
   return true;
@@ -829,6 +839,12 @@ hz_internal void wc_begin(WcRenderer *r, WcGpuGroup g, GpuRenderTarget rt) {
 hz_internal void wc_end(WcRenderer *r) {
   gpu_end_pass();
   wc_render_timer_end(r);
+}
+
+// one draw of `indices` indices, counted under the stage of the open pass
+hz_internal void wc_count_draw(WcRenderer *r, u32 indices) {
+  r->stats.pass_draws[r->cur_group]++;
+  r->stats.pass_tris[r->cur_group] += indices / 3;
 }
 
 hz_internal void wc_frame_uniforms(const WcRenderer *r) {
@@ -872,13 +888,17 @@ hz_internal u32 wc_draw_terrain(WcRenderer *r, const WcWorld *w, const WcBatchLi
       gpu_set_push_constants((void *)&first, sizeof(u32));
 #endif
       gpu_draw_indexed(n * 6, 1, 0, first);
+      wc_count_draw(r, n * 6);
       draws++;
     }
   }
   return draws;
 }
 
-hz_internal void wc_fullscreen_draw(void) { gpu_draw(3, 1); }
+hz_internal void wc_fullscreen_draw(WcRenderer *r) {
+  gpu_draw(3, 1);
+  wc_count_draw(r, 3);
+}
 
 // ---- frame ----
 
@@ -934,12 +954,12 @@ hz_internal void wc_build_luts(WcRenderer *r) {
   if (r->luts_built) return;
   wc_begin(r, WC_GPU_SKY, r->trans_lut);
   gpu_apply_pipeline(r->transmittance);
-  wc_fullscreen_draw();
+  wc_fullscreen_draw(r);
   wc_end(r);
   wc_begin(r, WC_GPU_SKY, r->ms_lut);
   gpu_apply_pipeline(r->multiscatter);
   shader_wc_multiscatter_apply_bindings((ShaderWcMultiscatterBindings){.trans_lut = wc_color(r->trans_lut, 0)});
-  wc_fullscreen_draw();
+  wc_fullscreen_draw(r);
   wc_end(r);
   r->luts_built = true;
 }
@@ -1215,7 +1235,7 @@ void wc_render_frame(WcRenderer *r, const WcWorld *world, const WcFrameInput *in
     wc_frame_uniforms(r);
     shader_wc_skyview_apply_p(&(ShaderWcSkyviewSkyViewParams){.body_dir = {body.x, body.y, body.z, 0}});
     shader_wc_skyview_apply_bindings((ShaderWcSkyviewBindings){.trans_lut = trans_tex, .ms_lut = ms_tex});
-    wc_fullscreen_draw();
+    wc_fullscreen_draw(r);
     wc_end(r);
   }
   if (sky_moved) r->sky_height = sky_h;
@@ -1225,7 +1245,7 @@ void wc_render_frame(WcRenderer *r, const WcWorld *world, const WcFrameInput *in
   gpu_apply_pipeline(r->sky_ambient);
   wc_frame_uniforms(r);
   shader_wc_sky_ambient_apply_bindings((ShaderWcSkyAmbientBindings){.sky_sun_tex = sky_sun, .sky_moon_tex = sky_moon});
-  wc_fullscreen_draw();
+  wc_fullscreen_draw(r);
   wc_end(r);
   GpuTexture ambient = wc_color(r->ambient, 0);
 
@@ -1240,7 +1260,7 @@ void wc_render_frame(WcRenderer *r, const WcWorld *world, const WcFrameInput *in
                                        .h = (f32)R, .min_depth = 0, .max_depth = 1},
                         1);
       gpu_apply_pipeline(r->shadow_clear);
-      wc_fullscreen_draw();
+      wc_fullscreen_draw(r);
       gpu_apply_pipeline(r->shadow);
       wc_frame_uniforms(r);
       shader_wc_shadow_apply_p(&(ShaderWcShadowShadowParams){.light_vp = r->cascade_vp[c]});
@@ -1270,6 +1290,7 @@ void wc_render_frame(WcRenderer *r, const WcWorld *world, const WcFrameInput *in
       shader_wc_entity_apply_p(&(ShaderWcEntityEntityParams){.normal_rot = m4_identity()});
       shader_wc_entity_apply_bindings(eb);
       gpu_draw_indexed(ents->hand_start / 4 * 6, 1, 0, 0);
+      wc_count_draw(r, ents->hand_start / 4 * 6);
     }
     if (ents->vert_count > ents->hand_start) {
       gpu_apply_pipeline(r->entity_hand);
@@ -1277,6 +1298,7 @@ void wc_render_frame(WcRenderer *r, const WcWorld *world, const WcFrameInput *in
       shader_wc_entity_apply_p(&(ShaderWcEntityEntityParams){.normal_rot = ents->hand_rot});
       shader_wc_entity_apply_bindings(eb);
       gpu_draw_indexed((ents->vert_count - ents->hand_start) / 4 * 6, 1, ents->hand_start / 4 * 6, 0);
+      wc_count_draw(r, (ents->vert_count - ents->hand_start) / 4 * 6);
     }
   }
   wc_end(r);
@@ -1290,7 +1312,7 @@ void wc_render_frame(WcRenderer *r, const WcWorld *world, const WcFrameInput *in
     gpu_apply_pipeline(r->ssao);
     wc_frame_uniforms(r);
     shader_wc_ssao_apply_bindings((ShaderWcSsaoBindings){.depth_tex = gdepth, .gnormal_tex = gnormal});
-    wc_fullscreen_draw();
+    wc_fullscreen_draw(r);
     wc_end(r);
   }
 
@@ -1304,7 +1326,7 @@ void wc_render_frame(WcRenderer *r, const WcWorld *world, const WcFrameInput *in
     shader_wc_clouds_apply_bindings((ShaderWcCloudsBindings){
         .noise_base_tex = r->noise_base, .noise_detail_tex = r->noise_detail, .weather_tex = r->weather,
         .sky_sun_tex = sky_sun, .sky_moon_tex = sky_moon, .ambient_tex = ambient});
-    wc_fullscreen_draw();
+    wc_fullscreen_draw(r);
     wc_end(r);
     wc_begin(r, WC_GPU_CLOUDS, r->cloud_hist[cloud_cur]);
     gpu_apply_pipeline(r->clouds_temporal);
@@ -1313,7 +1335,7 @@ void wc_render_frame(WcRenderer *r, const WcWorld *world, const WcFrameInput *in
         .low_res = {(f32)((r->cw + 1) / 2), (f32)((r->ch + 1) / 2), r->reset_history ? 1.0f : 0.0f, 0}});
     shader_wc_clouds_temporal_apply_bindings((ShaderWcCloudsTemporalBindings){
         .current_tex = wc_color(r->cloud_cur, 0), .history_tex = wc_color(r->cloud_hist[1 - cloud_cur], 0)});
-    wc_fullscreen_draw();
+    wc_fullscreen_draw(r);
     wc_end(r);
   } else {
     wc_pass(r, WC_GPU_CLOUDS, (GpuPassDesc){.render_target = r->cloud_hist[cloud_cur], .clear_color = {0, 0, 0, 1}});
@@ -1333,7 +1355,7 @@ void wc_render_frame(WcRenderer *r, const WcWorld *world, const WcFrameInput *in
       .water_shadow_tex = wc_depth(r->water_shadow), .prev_color_tex = wc_color(r->history[1 - r->history_idx], 0),
       .sky_sun_tex = sky_sun, .sky_moon_tex = sky_moon, .ambient_tex = ambient, .shadow_cmp_tex = shadow_depth,
       .shadow_raw_tex = shadow_depth});
-  wc_fullscreen_draw();
+  wc_fullscreen_draw(r);
   wc_end(r);
 
   // ---- translucent water and ice (forward, refracting a copy of the lit scene) ----
@@ -1357,7 +1379,7 @@ void wc_render_frame(WcRenderer *r, const WcWorld *world, const WcFrameInput *in
     wc_frame_uniforms(r);
     shader_wc_shafts_apply_bindings(
         (ShaderWcShaftsBindings){.depth_tex = scene_depth, .shadow_cmp_tex = shadow_depth});
-    wc_fullscreen_draw();
+    wc_fullscreen_draw(r);
     wc_end(r);
   }
   wc_begin(r, WC_GPU_ATMOS, r->hdr_b);
@@ -1366,7 +1388,7 @@ void wc_render_frame(WcRenderer *r, const WcWorld *world, const WcFrameInput *in
   shader_wc_atmospherics_apply_bindings((ShaderWcAtmosphericsBindings){
       .color_tex = scene_color, .depth_tex = scene_depth, .sky_sun_tex = sky_sun, .sky_moon_tex = sky_moon,
       .ambient_tex = ambient, .shafts_tex = wc_color(r->shafts_rt, 0)});
-  wc_fullscreen_draw();
+  wc_fullscreen_draw(r);
   wc_end(r);
 
   // ---- taa ----
@@ -1382,7 +1404,7 @@ void wc_render_frame(WcRenderer *r, const WcWorld *world, const WcFrameInput *in
     shader_wc_taa_apply_bindings((ShaderWcTaaBindings){.color_tex = resolved,
                                                        .history_tex = wc_color(r->history[1 - cur], 0),
                                                        .depth_tex = scene_depth, .glight_tex = glight});
-    wc_fullscreen_draw();
+    wc_fullscreen_draw(r);
     wc_end(r);
     resolved = wc_color(r->history[cur], 0);
     r->history_idx = 1 - cur;
@@ -1396,7 +1418,7 @@ void wc_render_frame(WcRenderer *r, const WcWorld *world, const WcFrameInput *in
     gpu_apply_pipeline(r->bloom_down);
     shader_wc_bloom_down_apply_p(&(ShaderWcBloomDownBloomParams){.params = {1.0f / sw, 1.0f / sh, i == 0 ? 1.0f : 0.0f, 0}});
     shader_wc_bloom_down_apply_bindings((ShaderWcBloomDownBindings){.src_tex = src});
-    wc_fullscreen_draw();
+    wc_fullscreen_draw(r);
     wc_end(r);
     src = wc_color(r->bloom[i], 0);
     sw = r->bloom_w[i];
@@ -1409,7 +1431,7 @@ void wc_render_frame(WcRenderer *r, const WcWorld *world, const WcFrameInput *in
       .params = {m_minf(0.1f, in->dt), 0.02f, in->underwater ? 5.0f : 11.0f, 0.0f}});
   shader_wc_exposure_apply_bindings((ShaderWcExposureBindings){.src_tex = wc_color(r->bloom[1], 0),
                                                                .prev_tex = wc_color(r->exposure_rt[1 - ei], 0)});
-  wc_fullscreen_draw();
+  wc_fullscreen_draw(r);
   wc_end(r);
   for (u32 i = WC_BLOOM_LEVELS - 1; i > 0; i--) {
     wc_pass(r, WC_GPU_BLOOM, (GpuPassDesc){.render_target = r->bloom[i - 1], .no_clear_color = true});
@@ -1417,7 +1439,7 @@ void wc_render_frame(WcRenderer *r, const WcWorld *world, const WcFrameInput *in
     shader_wc_bloom_up_apply_p(&(ShaderWcBloomUpBloomUpParams){
         .params = {1.0f / r->bloom_w[i], 1.0f / r->bloom_h[i], 1.0f, 0}});
     shader_wc_bloom_up_apply_bindings((ShaderWcBloomUpBindings){.src_tex = wc_color(r->bloom[i], 0)});
-    wc_fullscreen_draw();
+    wc_fullscreen_draw(r);
     wc_end(r);
   }
 
@@ -1438,7 +1460,7 @@ void wc_render_frame(WcRenderer *r, const WcWorld *world, const WcFrameInput *in
                                                          .bloom_tex = wc_color(r->bloom[0], 0),
                                                          .exposure_tex = wc_color(r->exposure_rt[ei], 0),
                                                          .depth_tex = scene_depth});
-  wc_fullscreen_draw();
+  wc_fullscreen_draw(r);
   wc_end(r);
 
   // ---- bookkeeping ----

@@ -102,11 +102,6 @@ typedef struct {
 #define WC_ENTITY_STRIDE 13
 #define WC_ENTITY_MAX_VERTS 12000
 
-typedef struct {
-  u32 draw_calls, shadow_draw_calls, sections;
-  u32 quads; // drawn from the camera (opaque and translucent) after culling
-} WcRenderStats;
-
 // gpu profiling: every pass gets its own timer and is reported under one of these stages
 typedef enum {
   WC_GPU_SKY,
@@ -123,6 +118,14 @@ typedef enum {
   WC_GPU_UI,
   WC_GPU_GROUP_COUNT,
 } WcGpuGroup;
+
+typedef struct {
+  u32 draw_calls, shadow_draw_calls, sections;
+  u32 quads; // drawn from the camera (opaque and translucent) after culling
+  u32 pass_draws[WC_GPU_GROUP_COUNT]; // draw calls and triangles issued inside each stage this frame
+  u32 pass_tris[WC_GPU_GROUP_COUNT];
+} WcRenderStats;
+
 
 #define WC_GPU_TIMERS 40
 
@@ -190,6 +193,7 @@ typedef struct {
   GpuTimer timers[WC_GPU_TIMERS];
   u8 timer_group[WC_GPU_TIMERS];
   u32 timer_count, timer_used, timer_open;
+  u32 cur_group; // the stage of the open pass: where draws are counted
   b32 reset_history;
   m4 prev_view_proj;
   WcV3d prev_cam;
