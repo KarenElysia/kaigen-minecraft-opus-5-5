@@ -2,7 +2,7 @@
 
 // one saved world in the engine's os_store: a reflected blob split into 15 KB parts, part 0 written last
 
-#define WC_SAVE_VERSION 1
+#define WC_SAVE_VERSION 2
 #define WC_SAVE_AUTOSAVE_SECONDS 30.0f
 #define WC_SAVE_MOVED_BLOCKS 4.0
 
@@ -198,6 +198,25 @@ hz_internal b32 wc_save_build(WcGame *g) {
   WcSaveEdit *edits = edit_n ? blob_builder_array(&b, &root->edits, WcSaveEdit, edit_n) : NULL;
   WcSaveDrop *drops = drop_n ? blob_builder_array(&b, &root->drops, WcSaveDrop, drop_n) : NULL;
   WcSaveSlot *drop_slots = drop_n ? blob_builder_array(&b, &root->drop_slots, WcSaveSlot, drop_n * WC_INV_SLOTS) : NULL;
+  const WcTribe *tr = &g->tribe;
+  u32 hut_n = 0;
+  for (u32 i = 0; i < WC_MAX_HUTS; i++) hut_n += tr->huts[i].active ? 1 : 0;
+  WcSaveFollower *fols = tr->count ? blob_builder_array(&b, &root->followers, WcSaveFollower, tr->count) : NULL;
+  WcSaveHut *huts = hut_n ? blob_builder_array(&b, &root->huts, WcSaveHut, hut_n) : NULL;
+  root->arena = g->island;
+  root->victory = tr->victory;
+  root->camp_nights = tr->camp_nights;
+  root->mana = tr->mana;
+  root->mana_max = tr->mana_max;
+  root->camp_hp = tr->camp_hp;
+  for (u32 i = 0; i < tr->count; i++)
+    fols[i] = (WcSaveFollower){(f32)tr->f[i].pos.x, (f32)tr->f[i].pos.y, (f32)tr->f[i].pos.z};
+  u32 hi = 0;
+  for (u32 i = 0; i < WC_MAX_HUTS; i++) {
+    const WcHut *h = &tr->huts[i];
+    if (!h->active) continue;
+    huts[hi++] = (WcSaveHut){.x = h->x, .z = h->z, .y = h->y, .cell = h->cell, .done = h->done, .spawn_t = h->spawn_t};
+  }
   root->save_version = WC_SAVE_VERSION;
   root->seed = g->seed;
   root->survival = g->survival;

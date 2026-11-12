@@ -95,10 +95,26 @@ WcColumnSample wc_sample_column(const WcTerrain *T, i32 xi, i32 zi) {
     }
   }
 
-  f64 temp = wc_clamp(wc_fbm2(&T->temp, x * 0.0007, z * 0.0007, 3) * 1.6 + 0.1,
+  // the trial island: gentler land, a shore that falls to the sea, flat pads for the sanctuary and the camp
+  f64 arena_d = 0;
+  if (T->arena) {
+    arena_d = m_sqrt(x * x + z * z) / WC_ARENA_RADIUS;
+    f64 land = WC_SEA_LEVEL + 4 + (h - WC_SEA_LEVEL) * 0.3;
+    land = land < WC_SEA_LEVEL - 3 ? WC_SEA_LEVEL - 3 : land > WC_SEA_LEVEL + 28 ? WC_SEA_LEVEL + 28 : land;
+    f64 shore = wc_smoothstep(0.6, 0.97, arena_d);
+    h = wc_lerp(land, WC_SEA_LEVEL - 9 - 8 * shore, shore);
+    for (u32 k = 0; k < 2; k++) {
+      f64 px = k == 0 ? WC_ARENA_SANCTUARY_X : WC_ARENA_CAMP_X;
+      f64 dd = m_sqrt((x - px) * (x - px) + z * z);
+      h = wc_lerp(h, (f64)WC_ARENA_PAD_Y, 1.0 - wc_smoothstep(WC_ARENA_PAD_FLAT, WC_ARENA_PAD_BLEND, dd));
+    }
+  }
+  // the island is small: climate varies five times faster so one map holds several biomes
+  f64 kf = T->arena ? 5.0 : 1.0;
+  f64 temp = wc_clamp(wc_fbm2(&T->temp, x * 0.0007 * kf, z * 0.0007 * kf, 3) * 1.6 + 0.1,
                       -1.0, 1.0);
   f64 humid = wc_clamp(
-      wc_fbm2(&T->humid, x * 0.001 + 71.3, z * 0.001 - 12.1, 3) * 1.6, -1.0,
+      wc_fbm2(&T->humid, x * 0.001 * kf + 71.3, z * 0.001 * kf - 12.1, 3) * 1.6, -1.0,
       1.0);
   i32 hi = wc_floor_i(h);
 
@@ -137,6 +153,11 @@ WcColumnSample wc_sample_column(const WcTerrain *T, i32 xi, i32 zi) {
                 : WC_BIOME_PLAINS;
   }
 
+  if (T->arena) {
+    if (hi < WC_SEA_LEVEL - 14) biome = WC_BIOME_DEEP_OCEAN;
+    else if (hi < WC_SEA_LEVEL - 1) biome = WC_BIOME_OCEAN;
+    else if (hi <= WC_SEA_LEVEL + 2 && arena_d > 0.5) biome = WC_BIOME_BEACH;
+  }
   i32 height = hi < WC_HEIGHT - 20 ? hi : WC_HEIGHT - 20;
   if (height < 3) height = 3;
   return (WcColumnSample){.height = height,
@@ -411,6 +432,13 @@ hz_internal void wc_place_trees(const WcTerrain *T, WcGenScratch *S, u8 *blocks,
         biome = cs.biome;
       }
       if (h < WC_SEA_LEVEL) continue;
+      if (T->arena) {
+        // the pads of the sanctuary and the camp stay clear of trees
+        f64 d1 = (f64)tx - WC_ARENA_SANCTUARY_X, d2 = (f64)tx - WC_ARENA_CAMP_X;
+        f64 dz2 = (f64)tz * (f64)tz;
+        f64 clear = WC_ARENA_PAD_BLEND + 3.0;
+        if (d1 * d1 + dz2 < clear * clear || d2 * d2 + dz2 < clear * clear) continue;
+      }
       f64 density = 0;
       i32 kind = 0; // 0 oak, 1 birch, 2 spruce, 3 cactus, 4 big oak, 5 swamp oak
       f64 r2 = (f64)((hsh >> 24) & 0xff) / 256.0;
@@ -770,6 +798,7 @@ void wc_generate_chunk(const WcTerrain *T, WcGenScratch *S, i32 cx, i32 cz,
 }
 
 v3 wc_find_spawn(const WcTerrain *T) {
+  if (T->arena) return (v3){(f32)(WC_ARENA_SANCTUARY_X + 4.5), (f32)(WC_ARENA_PAD_Y + 1), 0.5f};
   f64 best_x = 0.5, best_y = 100, best_z = 0.5, best_score = -1e9;
   for (i32 r = 0; r < 2000; r += 24) {
     i32 steps = (i32)m_floor((r * M_PI * 2.0) / 24.0);

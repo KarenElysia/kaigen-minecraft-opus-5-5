@@ -44,6 +44,52 @@ HZ_STRUCT_TYPEDEF(WcMobAsset) {
   BlobArray(WcMobDef) defs;
 };
 
+// the tribe's numbers: followers, huts and mana (assets/tribe.hzt)
+HZ_STRUCT_TYPEDEF(WcTribeDef) {
+  u32 start_followers;
+  u32 max_followers;
+  u32 max_huts;
+  u32 hut_capacity;       // followers one hut houses
+  f32 hut_step_seconds;   // one block cell of a hut every this long
+  f32 follower_speed;     // blocks per second
+  f32 spawn_period;       // a new follower per finished hut this often
+  f32 mana_start;
+  f32 mana_base_max;
+  f32 mana_per_hut;       // raises the cap per finished hut
+  f32 mana_per_follower;  // per second
+  f32 mana_pray_mult;     // followers near the sanctuary
+  f32 mana_regen;         // per second, whatever the tribe
+  f32 site_min;           // blocks from the sanctuary: where huts may stand
+  f32 site_max;
+  f32 follower_hp;
+  f32 flee_radius;        // a follower runs from an enemy this close
+  f32 camp_hp;            // the enemy totem
+  f32 camp_spawn_period;  // a new guard this often while the camp is below its cap
+  f32 camp_guard_radius;  // guards stay this close to the totem when not raiding
+  f32 totem_hit;          // damage of one hit by the player
+  u32 camp_cap_start;     // guards at the first night; one more every night
+  u32 camp_cap_max;
+  u32 camp_raid_min;      // guards needed before a raid sets out
+};
+
+HZ_STRUCT_TYPEDEF(WcTribeAsset) {
+  BlobAssetHeader header;
+  BlobArray(WcTribeDef) defs;
+};
+
+// one divine power; assets/powers.hzt lists them in the order the Q key cycles
+HZ_STRUCT_TYPEDEF(WcPowerDef) {
+  StringBlob name;
+  f32 cost;
+  f32 range;     // blocks from the eye
+  f32 cooldown;
+};
+
+HZ_STRUCT_TYPEDEF(WcPowerAsset) {
+  BlobAssetHeader header;
+  BlobArray(WcPowerDef) defs;
+};
+
 // ---- the saved world: seed, edits per chunk, the player, the bag and the drops ----
 
 HZ_STRUCT_TYPEDEF(WcSaveSlot) {
@@ -71,6 +117,17 @@ HZ_STRUCT_TYPEDEF(WcSaveDrop) {
   u32 first_slot;
 };
 
+HZ_STRUCT_TYPEDEF(WcSaveFollower) {
+  f32 x, y, z;
+};
+
+HZ_STRUCT_TYPEDEF(WcSaveHut) {
+  i32 x, z, y;
+  u32 cell;
+  u32 done;
+  f32 spawn_t;
+};
+
 HZ_STRUCT_TYPEDEF(WcSaveData) {
   BlobAssetHeader header;
   u32 save_version;
@@ -90,6 +147,15 @@ HZ_STRUCT_TYPEDEF(WcSaveData) {
   BlobArray(WcSaveEdit) edits;
   BlobArray(WcSaveDrop) drops;
   BlobArray(WcSaveSlot) drop_slots;
+  // version 2: the trial island and its tribe
+  u32 arena;
+  u32 victory;
+  u32 camp_nights;
+  f32 mana;
+  f32 mana_max;
+  f32 camp_hp;
+  BlobArray(WcSaveFollower) followers;
+  BlobArray(WcSaveHut) huts;
 };
 
 #endif

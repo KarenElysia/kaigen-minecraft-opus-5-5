@@ -173,19 +173,31 @@ typedef struct {
 
 // ---- survival: night enemies (the Gloom) and the player's health ----
 
-#define WC_MAX_MOBS 8
+#define WC_MAX_MOBS 16
 #define WC_MOB_HEIGHT 1.8
 #define WC_PLAYER_MAX_HEALTH 20.0f
 #define WC_ATTACK_REACH 3.5f
 #define WC_ATTACK_DAMAGE 4.0f
 #define WC_ATTACK_COOLDOWN 0.4f
+#define WC_DEV_MANA_MULT 30.0f // debug builds: the mana income in dev mode
+
+#define WC_PATH_MAX 64
+
+typedef struct {
+  i32 x[WC_PATH_MAX], z[WC_PATH_MAX];
+  u32 len, at;
+} WcPath;
+
+typedef struct WcTribe WcTribe;
 
 typedef struct {
   WcV3d pos;
   v3 vel;
-  f32 yaw, health, hurt_t, attack_cd, walk, windup_t, wander_t;
+  f32 yaw, health, hurt_t, attack_cd, walk, windup_t, wander_t, repath_t;
   v3 wander_dir;
   b32 on_ground, wander_idle;
+  b32 camp; // belongs to the enemy camp: stays near the totem, raids at night, does not burn by day
+  WcPath path;
 } WcMob;
 
 typedef struct {
@@ -196,15 +208,23 @@ typedef struct {
   WcMobDef def;                         // the loaded tuning
   f32 damage_scale, health_scale, speed_scale; // difficulty
   u32 max_count;
-  b32 spawn_off; // test tool: no natural spawns
+  u32 natural_cap;   // night spawns round the player (0 on the island until the camp falls)
+  b32 spawn_off;     // test tool: no natural spawns
+  b32 raid_active;   // the camp's guards march on raid_target
+  WcV3d raid_target;
+  WcV3d totem;
+  f32 guard_radius;
+  u32 paths_left;    // route searches this frame
 } WcMobs;
 
 void wc_mobs_init(WcMobs *m, Allocator *alloc, u64 seed);
 void wc_mobs_clear(WcMobs *m);
 void wc_mobdef_defaults(WcMobDef *d);
 b32 wc_mobs_spawn_at(WcMobs *m, WcV3d pos);
+b32 wc_mobs_spawn_camp(WcMobs *m, WcV3d pos);
+u32 wc_mobs_camp_count(const WcMobs *m);
 // night spawns, chase and melee; daylight burns them. damage and knock accumulate what hit the player
-void wc_mobs_update(WcMobs *m, f32 dt, const WcWorld *w, WcV3d player, b32 night, f32 *damage, v3 *knock);
+void wc_mobs_update(WcMobs *m, f32 dt, const WcWorld *w, WcV3d player, b32 night, f32 *damage, v3 *knock, WcTribe *tribe);
 // nearest mob along the ray within max_dist, -1 for none
 i32 wc_mobs_raycast(const WcMobs *m, WcV3d o, v3 d, f32 max_dist, f32 *dist_out);
 // true when the hit killed it
@@ -229,6 +249,68 @@ typedef struct {
 
 // drops the bag's stacks at pos (the oldest drop makes room); the bag itself is left to the caller
 void wc_drops_add(WcDrops *d, WcV3d pos, const WcInventory *inv);
+
+// ---- the tribe: followers, huts, mana and the divine powers ----
+
+#define WC_MAX_FOLLOWERS 24
+#define WC_MAX_HUTS 8
+#define WC_HUT_SIZE 5          // footprint in blocks, an odd number
+#define WC_MAX_POWERS 8
+
+typedef enum {
+  WC_FOL_IDLE,
+  WC_FOL_GO_SITE,
+  WC_FOL_BUILD,
+  WC_FOL_FLEE,
+} WcFollowerState;
+
+typedef struct {
+  WcV3d pos;
+  f32 yaw, walk, think_t, step_t, swing, hp, safe_t;
+  WcFollowerState state;
+  i32 hut; // the hut it is going to or building, -1 for none
+  WcPath path;
+} WcFollower;
+
+typedef struct {
+  b32 active, done;
+  i32 x, z, y; // centre column and the standing level
+  u32 cell;    // the next block cell the builder places
+  f32 spawn_t;
+} WcHut;
+
+struct WcTribe {
+  WcFollower f[WC_MAX_FOLLOWERS];
+  u32 count;
+  WcHut huts[WC_MAX_HUTS];
+  WcV3d sanctuary;
+  b32 founded;
+  f32 mana, mana_max;
+  f32 plan_t;
+  f32 time_scale; // test tool: runs the tribe faster
+  WcTribeDef def;
+  WcPowerDef powers[WC_MAX_POWERS];
+  char power_name[WC_MAX_POWERS][24];
+  u32 power_count, power_selected;
+  f32 cast_cd, cast_flash;
+  // the enemy camp and the end of the game
+  WcV3d totem;
+  b32 camp_founded, restored; // restored: loaded from a save, so no starting followers
+  f32 camp_hp, camp_spawn_t;
+  u32 camp_nights;
+  b32 night_prev, victory, raided;
+  f32 defeat_t;
+  f32 bolt_t;       // a lightning bolt on screen
+  WcV3d bolt_pos;
+  Random rng;
+};
+
+// the standing level (feet) of column x, z near y_hint: the first solid block with two free blocks above it, -1 when
+// the column is blocked, wet or not loaded
+i32 wc_ground_y(const WcWorld *w, i32 x, i32 z, i32 y_hint);
+// a walkable route over the heightmap (steps up to 1, drops up to 3, no water); false when the goal cannot be reached
+// even partly. out holds up to WC_PATH_MAX cells
+b32 wc_path_find(const WcWorld *w, i32 sx, i32 sy, i32 sz, i32 gx, i32 gz, WcPath *out);
 
 // ---- dynamic entities: held item, block-break particles, fireflies ----
 
@@ -267,6 +349,7 @@ typedef struct {
   Random rng;
   const WcMobs *mobs; // drawn with the particles
   const WcDrops *drops;
+  const WcTribe *tribe;
   f32 time_drops;
 } WcEntities;
 
@@ -414,6 +497,10 @@ typedef struct {
   WcEntities ents;
   WcMobs mobs;
   WcDrops drops;
+  WcTribe tribe;
+  HzHandleT(WcTribeAsset) tribe_asset;
+  HzHandleT(WcPowerAsset) power_asset;
+  b32 tribe_loaded;
   WcAudio audio;
   GpuTexture *icons; // per block id
   u8 *icon_pixels;   // app_init only: rasterised icons awaiting upload, on main's temp arena
@@ -443,6 +530,8 @@ typedef struct {
   f32 mine_cd;       // seconds until the next tap (swing + sound) while mining
   f32 inv_click_cd;  // the inventory's right click and the crafting list cannot repeat faster than this
   f32 health, hurt_flash, regen_t;
+  b32 dev_mode; // debug builds only (F6): fast mana, never saved
+  b32 island;   // the trial island with a tribe (survival); creative is the endless sandbox
   b32 survival; // placing spends the bag's blocks; off is the creative mode
   // ui theme: the active device class's profile, from assets/ui_theme.hzt once loaded
   WcUiProfile theme;
@@ -512,6 +601,18 @@ void wc_save_begin_load(WcGame *g, b32 apply);
 b32 wc_save_now(WcGame *g);
 // sets the world, the player, the bag and the drops from a verified save and starts the world
 void wc_game_apply_save(WcGame *g, WcSaveData *sd);
+// the tribe and the powers: load the data, found the sanctuary, simulate; main lane
+void wc_tribe_init(WcGame *g);
+void wc_tribe_reset(WcGame *g);
+void wc_tribe_update(WcGame *g, f32 dt);
+void wc_power_cycle(WcGame *g);
+// casts the selected power where the crosshair points; false when it cannot (mana, cooldown, no target)
+b32 wc_power_cast(WcGame *g);
+// the enemy camp: totem, guards, raids and the end of the game; main lane
+void wc_camp_update(WcGame *g, f32 dt);
+// block of the totem: hitting it hurts the camp instead of breaking it
+b32 wc_camp_is_totem(const WcGame *g, i32 x, i32 y, i32 z);
+void wc_camp_hit(WcGame *g, f32 damage);
 void wc_craft_init(WcGame *g);
 void wc_craft_update(WcGame *g);
 // ingredients in the bag and room for the result

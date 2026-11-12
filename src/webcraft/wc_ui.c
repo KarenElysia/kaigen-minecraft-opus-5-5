@@ -1038,6 +1038,27 @@ hz_noinline hz_internal void wc_hud_hotbar(WcGame *g) {
 
 hz_noinline hz_internal void wc_hud_vitals(WcGame *g) {
   const WcUiProfile *th = &g->theme;
+  // the war on the island: the totem's health and the guards, or the victory
+  if (g->island && g->tribe.camp_founded && g->mode == WC_MODE_PLAYING) {
+    const WcTribe *tr = &g->tribe;
+    Allocator wa = wc_frame_alloc();
+    String line = tr->victory
+                      ? str_format(&wa, "VICTORY - the island is yours (no more growth)  |  Followers %", fmt_u32(tr->count))
+                      : str_format(&wa, "Followers %  |  Enemy totem % / %  |  Gloom guards %%", fmt_u32(tr->count),
+                                   fmt_u32((u32)(tr->camp_hp + 0.99f)), fmt_u32((u32)tr->def.camp_hp),
+                                   fmt_u32(wc_mobs_camp_count(&g->mobs)), fmt_cstr(g->mobs.raid_active ? "  |  RAID" : ""));
+    ui_element({.id = ui_id("CampBar"),
+                .floating = {.attach_to = UI_ATTACH_TO_ROOT,
+                             .attach_points = {.element = UI_ATTACH_POINT_CENTER_TOP,
+                                               .parent = UI_ATTACH_POINT_CENTER_TOP},
+                             .offset = {0, 14},
+                             .z_index = 5,
+                             .pointer_capture_mode = UI_POINTER_CAPTURE_MODE_PASSTHROUGH}}) {
+      ui_text(wc_uistr(line), ui_text_config({.fontSize = 15, .weight = UI_FONT_SEMIBOLD,
+                                              .textColor = tr->victory ? WC_C_ACCENT : WC_C_TEXT,
+                                              .outlineColor = WC_C(th->text_outline), .outlineWidth = th->text_outline_width}));
+    }
+  }
   // mining progress under the crosshair
   if (g->mine_frac > 0.01f && g->mode == WC_MODE_PLAYING) {
     ui_element({.id = ui_id("MineBar"),
@@ -1054,6 +1075,39 @@ hz_noinline hz_internal void wc_hud_vitals(WcGame *g) {
       ui_element({.layout = {.sizing = {.width = ui_sizing_fixed(44 * g->mine_frac), .height = ui_sizing_fixed(5)}},
                   .background_color = WC_C_ACCENT,
                   .corner_radius = ui_corner_radius(3)}) {}
+    }
+  }
+  // mana and the selected divine power above the health bar (the tribe's blue; not themed yet)
+  {
+    f32 base = 14 * th->scale + th->slot_size + 24 + th->hp_height + 8;
+    const WcTribe *tr = &g->tribe;
+    f32 frac = tr->mana_max > 0 ? m_clampf(tr->mana / tr->mana_max, 0, 1) : 0;
+    ui_element({.id = ui_id("ManaBox"),
+                .floating = {.attach_to = UI_ATTACH_TO_ROOT,
+                             .attach_points = {.element = UI_ATTACH_POINT_CENTER_BOTTOM,
+                                               .parent = UI_ATTACH_POINT_CENTER_BOTTOM},
+                             .offset = {0, -base},
+                             .z_index = 5,
+                             .pointer_capture_mode = UI_POINTER_CAPTURE_MODE_PASSTHROUGH},
+                .layout = {.layout_direction = UI_TOP_TO_BOTTOM, .child_gap = 3,
+                           .child_alignment = {.x = UI_ALIGN_X_CENTER}}}) {
+      Allocator ma = wc_frame_alloc();
+      String label = g->survival
+                         ? str_format(&ma, "Q: % | V: cast | %/% mana%", fmt_cstr(tr->power_name[tr->power_selected]),
+                                      fmt_u32((u32)tr->mana), fmt_u32((u32)tr->mana_max), fmt_cstr(g->dev_mode ? " | DEV x30" : ""))
+                         : str_format(&ma, "Q: % | V: cast (free in creative)", fmt_cstr(tr->power_name[tr->power_selected]));
+      ui_text(wc_uistr(label), ui_text_config({.fontSize = 12, .textColor = WC_C_TEXT, .outlineColor = WC_C(th->text_outline),
+                                                .outlineWidth = th->text_outline_width}));
+      if (g->survival) {
+        ui_element({.layout = {.sizing = {.width = ui_sizing_fixed(th->hp_width), .height = ui_sizing_fixed(8)}},
+                    .background_color = WC_C(th->hp_back),
+                    .corner_radius = ui_corner_radius(4),
+                    .border = {.color = WC_C(th->hp_border), .width = ui_border_outside(1)}}) {
+          ui_element({.layout = {.sizing = {.width = ui_sizing_fixed(th->hp_width * frac), .height = ui_sizing_fixed(8)}},
+                      .background_color = tr->cast_flash > 0 ? (HzUIColor){170, 210, 255, 255} : (HzUIColor){80, 140, 255, 255},
+                      .corner_radius = ui_corner_radius(4)}) {}
+        }
+      }
     }
   }
   // health bar above the hotbar, and a red flash while hurt

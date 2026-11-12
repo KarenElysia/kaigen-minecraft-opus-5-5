@@ -386,8 +386,17 @@ typedef struct {
   f64 mountain;
 } WcColumnSample;
 
+// the trial island: a small round map with the sanctuary on its west pad and the enemy camp on its east pad
+#define WC_ARENA_RADIUS 64.0
+#define WC_ARENA_SANCTUARY_X (-38.0)
+#define WC_ARENA_CAMP_X 38.0
+#define WC_ARENA_PAD_Y (WC_SEA_LEVEL + 5)
+#define WC_ARENA_PAD_FLAT 7.0
+#define WC_ARENA_PAD_BLEND 14.0
+
 typedef struct {
   u32 seed;
+  b32 arena; // set by the game after wc_world_init / wc_world_reset, before any chunk is generated
   WcSimplex warp_x, warp_z, cont, ero, peaks, hills, detail, river, temp, humid,
       variant, cave_a, cave_b, cave_c, cave_mask, patch;
 } WcTerrain;

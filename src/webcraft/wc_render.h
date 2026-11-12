@@ -100,7 +100,7 @@ typedef struct {
 #define WC_MAX_DPR 1.5f
 #define WC_BLOOM_LEVELS 6
 #define WC_ENTITY_STRIDE 13
-#define WC_ENTITY_MAX_VERTS 12000
+#define WC_ENTITY_MAX_VERTS 24000
 
 // gpu profiling: every pass gets its own timer and is reported under one of these stages
 typedef enum {

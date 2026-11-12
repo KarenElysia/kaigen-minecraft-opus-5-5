@@ -72,6 +72,8 @@ hz_internal void wc_start_world(WcGame *g) {
   } else {
     wc_world_reset(&g->world, g->seed);
   }
+  wc_tribe_reset(g);
+  g->world.terrain.arena = g->island;
   g->world.render_distance = (i32)g->settings.render_distance;
   f32 sens = g->player.sensitivity;
   wc_player_init(&g->player);
@@ -101,6 +103,7 @@ void wc_game_reset_inventory(WcGame *g) {
 }
 
 void wc_game_new_world(WcGame *g) {
+  g->island = g->survival; // survival is the trial island, creative the endless sandbox
   g->save.from_save = false;
   g->save.rev_saved = 0xffffffffu;
   wc_edits_clear(&g->edits);
@@ -137,6 +140,7 @@ void wc_game_apply_save(WcGame *g, WcSaveData *sd) {
   g->settings.weather = (WcWeatherMode)(sd->weather <= WC_WEATHER_SNOW ? sd->weather : WC_WEATHER_AUTO);
   g->settings.difficulty = (WcDifficulty)(sd->difficulty <= WC_DIFFICULTY_HARD ? sd->difficulty : WC_DIFFICULTY_NORMAL);
   g->settings.cloud_coverage = sd->cloud_coverage;
+  g->island = sd->arena != 0;
   g->day_time = sd->day_time;
   wc_game_apply_settings(g);
   wc_edits_clear(&g->edits);
@@ -169,6 +173,26 @@ void wc_game_apply_save(WcGame *g, WcSaveData *sd) {
       }
     }
   }
+  // the tribe: followers return to idle, a hut that was being built finds a new builder
+  WcTribe *tr = &g->tribe;
+  tr->restored = true;
+  tr->victory = sd->victory != 0;
+  tr->camp_nights = sd->camp_nights;
+  tr->mana = sd->mana;
+  if (sd->mana_max > 0) tr->mana_max = sd->mana_max;
+  tr->camp_hp = sd->camp_hp;
+  if (sd->followers.size) {
+    Array(WcSaveFollower) fl = blob_array_get(WcSaveFollower, &sd->followers);
+    for (u32 i = 0; i < fl.len && tr->count < WC_MAX_FOLLOWERS; i++)
+      tr->f[tr->count++] = (WcFollower){.pos = {fl.items[i].x, fl.items[i].y, fl.items[i].z}, .hut = -1,
+                                       .think_t = 1, .hp = tr->def.follower_hp};
+  }
+  if (sd->huts.size) {
+    Array(WcSaveHut) hl = blob_array_get(WcSaveHut, &sd->huts);
+    for (u32 i = 0; i < hl.len && i < WC_MAX_HUTS; i++)
+      tr->huts[i] = (WcHut){.active = true, .done = hl.items[i].done != 0, .x = hl.items[i].x, .z = hl.items[i].z,
+                            .y = hl.items[i].y, .cell = hl.items[i].cell, .spawn_t = hl.items[i].spawn_t};
+  }
   g->player.pos = (WcV3d){sd->px, sd->py, sd->pz};
   g->player.yaw = sd->yaw;
   g->player.pitch = sd->pitch;
@@ -198,6 +222,7 @@ hz_internal void wc_boot_start(WcGame *g) {
   }
   wc_game_apply_settings(g);
   g->seed = g->has_forced_seed ? g->forced_seed : random_u32(&g->rng) & 0x7fffffffu;
+  g->island = g->survival;
   wc_start_world(g);
   s->rev_saved = 0xffffffffu;
 }
@@ -250,6 +275,10 @@ hz_internal void wc_tick_water(WcGame *g) {
 void wc_break_block(WcGame *g, WcRayHit h) {
   wc_entities_trigger_swing(&g->ents);
   if (h.id == B_BEDROCK) return;
+  if (wc_camp_is_totem(g, h.x, h.y, h.z)) {
+    wc_camp_hit(g, g->tribe.def.totem_hit);
+    return;
+  }
   WcWorld *w = &g->world;
   u16 drop = g->survival ? wc_block_drop(h.id) : 0;
   if (drop && wc_inv_room(&g->inv, drop) == 0) {
@@ -378,7 +407,7 @@ hz_internal void wc_mine(WcGame *g, f32 dt) {
   g->mine_x = t->x;
   g->mine_y = t->y;
   g->mine_z = t->z;
-  f32 need = wc_block_hardness(t->id);
+  f32 need = wc_camp_is_totem(g, t->x, t->y, t->z) ? 0.8f : wc_block_hardness(t->id);
   g->mine_progress += dt;
   if (g->mine_progress >= need) {
     wc_break_block(g, *t);
@@ -448,6 +477,14 @@ hz_internal void wc_handle_input(WcGame *g, f32 dt) {
     wc_toggle_survival(g);
     return;
   }
+#ifdef DEBUG
+  if (wc_pressed(g, KEY_F6)) {
+    g->dev_mode = !g->dev_mode;
+    wc_game_toast(g, g->dev_mode ? "DEV mode on: mana recovers fast" : "DEV mode off");
+  }
+#endif
+  if (wc_pressed(g, KEY_Q)) wc_power_cycle(g);
+  if (wc_pressed(g, KEY_V)) wc_power_cast(g);
   if (wc_pressed(g, KEY_E)) {
     wc_game_set_mode(g, WC_MODE_INVENTORY);
     return;
@@ -604,6 +641,21 @@ hz_internal void wc_update_debug_text(WcGame *g) {
     f32 d = (f32)m_sqrt(mx * mx + mz * mz);
     if (nearest < 0 || d < nearest) nearest = d;
   }
+  if (g->island) {
+    sb_append_format(&sb, "Camp: totem % / %  guards %%  nights %  %\n", fmt_u32((u32)(g->tribe.camp_hp + 0.99f)),
+                     fmt_u32((u32)g->tribe.def.camp_hp), fmt_u32(wc_mobs_camp_count(&g->mobs)),
+                     fmt_cstr(g->mobs.raid_active ? " RAID" : ""), fmt_u32(g->tribe.camp_nights),
+                     fmt_cstr(g->tribe.victory ? "VICTORY" : ""));
+    u32 huts = 0, building = 0;
+    for (u32 i = 0; i < WC_MAX_HUTS; i++) {
+      if (g->tribe.huts[i].active) {
+        if (g->tribe.huts[i].done) huts++;
+        else building++;
+      }
+    }
+    sb_append_format(&sb, "Tribe: % followers  huts % (+% building)  mana %/%\n", fmt_u32(g->tribe.count), fmt_u32(huts),
+                     fmt_u32(building), fmt_f32_p(g->tribe.mana, 1), fmt_f32_p(g->tribe.mana_max, 0));
+  }
   sb_append_format(&sb, "Health: %  Mobs: %  Nearest: % m  Mode: %\n", fmt_f32_p(g->health, 1), fmt_u32(g->mobs.count),
                    fmt_f32_p(nearest, 1), fmt_cstr(g->survival ? "survival" : "creative"));
   sb_append_format(&sb, "Seed: %", fmt_u32(g->seed));
@@ -711,6 +763,8 @@ hz_internal void wc_game_update(WcGame *g, AppMemory *memory) {
   wc_survival_update(g, dt);
   wc_theme_update(g);
   wc_craft_update(g);
+  wc_tribe_update(g, dt);
+  wc_camp_update(g, dt);
   wc_save_update(g, dt);
   g->water_timer += dt;
   if (g->water_timer > 0.15f && g->water_count) {
@@ -908,6 +962,7 @@ hz_internal void wc_cmd_seed(const HzCommandCtx *ctx, void *user) {
   wc_edits_clear(&g->edits);
   wc_game_reset_inventory(g);
   g->seed = g->forced_seed;
+  g->island = g->survival;
   wc_start_world(g);
 }
 
@@ -1036,6 +1091,78 @@ hz_internal void wc_cmd_loadsave(const HzCommandCtx *ctx, void *user) {
   wc_save_begin_load(user, true);
 }
 
+#ifdef DEBUG
+// wc_dev:0|1: dev mode off / on (a test tool, debug builds only)
+hz_internal void wc_cmd_dev(const HzCommandCtx *ctx, void *user) {
+  WcGame *g = user;
+  g->dev_mode = !(ctx->args && ctx->args[0] == '0');
+}
+#endif
+
+// wc_mana:<n>: sets the mana (a test tool)
+hz_internal void wc_cmd_mana(const HzCommandCtx *ctx, void *user) {
+  WcGame *g = user;
+  f64 v = 0;
+  if (cstr_to_f64(ctx->args, &v)) g->tribe.mana = (f32)v;
+}
+
+// wc_cast: casts the selected divine power at the crosshair; wc_power:<index> selects one (test tools)
+hz_internal void wc_cmd_cast(const HzCommandCtx *ctx, void *user) {
+  UNUSED(ctx);
+  if (!wc_power_cast(user)) log_info("wc_cast: nothing happened");
+}
+
+hz_internal void wc_cmd_power(const HzCommandCtx *ctx, void *user) {
+  WcGame *g = user;
+  f64 v = 0;
+  if (cstr_to_f64(ctx->args, &v) && (u32)v < g->tribe.power_count) g->tribe.power_selected = (u32)v;
+}
+
+// wc_tribe_speed:<x>: runs the tribe faster than real time (a test tool)
+hz_internal void wc_cmd_tribe_speed(const HzCommandCtx *ctx, void *user) {
+  WcGame *g = user;
+  f64 v = 1;
+  if (cstr_to_f64(ctx->args, &v) && v > 0) g->tribe.time_scale = (f32)v;
+}
+
+// wc_totem:<hp>: sets the totem's health; wc_guards:<n>: n camp guards at the totem, past the cap (test tools)
+hz_internal void wc_cmd_totem(const HzCommandCtx *ctx, void *user) {
+  WcGame *g = user;
+  f64 v = 0;
+  if (cstr_to_f64(ctx->args, &v)) g->tribe.camp_hp = (f32)v;
+}
+
+hz_internal void wc_cmd_guards(const HzCommandCtx *ctx, void *user) {
+  WcGame *g = user;
+  f64 n = 1;
+  cstr_to_f64(ctx->args, &n);
+  for (u32 i = 0; i < (u32)n; i++) {
+    i32 x = wc_floor_i(g->tribe.totem.x) - 3 - (i32)(i % 4), z = wc_floor_i(g->tribe.totem.z) - 2 + (i32)(i / 4) * 2;
+    i32 gy = wc_ground_y(&g->world, x, z, (i32)g->tribe.totem.y);
+    if (gy >= 0) wc_mobs_spawn_camp(&g->mobs, (WcV3d){x + 0.5, gy + 0.001, z + 0.5});
+  }
+}
+
+// wc_mob_at:x=<x> z=<z>: an enemy on the ground at x, z (a test tool)
+hz_internal void wc_cmd_mob_at(const HzCommandCtx *ctx, void *user) {
+  WcGame *g = user;
+  f32 x = 0, z = 0;
+  wc_arg_f32(ctx->args, "x", &x);
+  wc_arg_f32(ctx->args, "z", &z);
+  i32 gy = wc_ground_y(&g->world, wc_floor_i(x), wc_floor_i(z), (i32)g->player.pos.y);
+  if (gy >= 0) wc_mobs_spawn_at(&g->mobs, (WcV3d){wc_floor_i(x) + 0.5, gy + 0.001, wc_floor_i(z) + 0.5});
+}
+
+// wc_lightfear:<level>: the block light at which enemies refuse to step; 99 turns it off (a test tool)
+hz_internal void wc_cmd_lightfear(const HzCommandCtx *ctx, void *user) {
+  WcGame *g = user;
+  f64 v = 8;
+  if (cstr_to_f64(ctx->args, &v)) {
+    g->mobs.def.light_fear = (f32)v;
+    g->mob_def_loaded = true;
+  }
+}
+
 // wc_health:<n>
 hz_internal void wc_cmd_health(const HzCommandCtx *ctx, void *user) {
   WcGame *g = user;
@@ -1121,6 +1248,7 @@ HZ_APP_API void app_init(AppMemory *memory) {
   g->ui = ui_create(NULL, g->assets);
   wc_theme_init(g);
   wc_craft_init(g);
+  wc_tribe_init(g);
   wc_save_init(g);
   g->mob_asset = asset_load(WcMobAsset, g->assets, .path = "mobs.hzt");
   g->rng = random_create_type(RANDOM_PCG32, os_time_unix_ms());
@@ -1137,6 +1265,7 @@ HZ_APP_API void app_init(AppMemory *memory) {
   wc_mobs_init(&g->mobs, a, os_time_unix_ms() ^ 0x9e3779b9u);
   g->ents.mobs = &g->mobs;
   g->ents.drops = &g->drops;
+  g->ents.tribe = &g->tribe;
   g->health = WC_PLAYER_MAX_HEALTH;
   g->survival = true;
   wc_audio_init(&g->audio, a);
@@ -1176,6 +1305,17 @@ HZ_APP_API void app_init(AppMemory *memory) {
   hz_command_register("wc_mob", wc_cmd_mob, g);
   hz_command_register("wc_health", wc_cmd_health, g);
   hz_command_register("wc_give", wc_cmd_give, g);
+  hz_command_register("wc_mana", wc_cmd_mana, g);
+  hz_command_register("wc_lightfear", wc_cmd_lightfear, g);
+  hz_command_register("wc_mob_at", wc_cmd_mob_at, g);
+  hz_command_register("wc_totem", wc_cmd_totem, g);
+  hz_command_register("wc_guards", wc_cmd_guards, g);
+#ifdef DEBUG
+  hz_command_register("wc_dev", wc_cmd_dev, g);
+#endif
+  hz_command_register("wc_cast", wc_cmd_cast, g);
+  hz_command_register("wc_power", wc_cmd_power, g);
+  hz_command_register("wc_tribe_speed", wc_cmd_tribe_speed, g);
   hz_command_register("wc_savenow", wc_cmd_savenow, g);
   hz_command_register("wc_loadsave", wc_cmd_loadsave, g);
   hz_command_register("wc_spawns", wc_cmd_spawns, g);

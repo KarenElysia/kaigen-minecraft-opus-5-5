@@ -1,0 +1,28 @@
+type WcTribeAsset
+version 1
+---
+defs 1
+  start_followers 3
+  max_followers 24
+  max_huts 6
+  hut_capacity 4
+  hut_step_seconds 0.5
+  follower_speed 2.2
+  spawn_period 20.0
+  mana_start 30.0
+  mana_base_max 50.0
+  mana_per_hut 10.0
+  mana_per_follower 0.04
+  mana_pray_mult 2.0
+  mana_regen 0.2
+  site_min 8.0
+  site_max 24.0
+  follower_hp 6.0
+  flee_radius 7.0
+  camp_hp 60.0
+  camp_spawn_period 30.0
+  camp_guard_radius 10.0
+  totem_hit 6.0
+  camp_cap_start 4
+  camp_cap_max 12
+  camp_raid_min 4

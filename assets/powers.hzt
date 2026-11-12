@@ -1,0 +1,18 @@
+type WcPowerAsset
+version 1
+---
+defs 3
+  name "Raise Land"
+  cost 8.0
+  range 30.0
+  cooldown 0.3
+
+  name "Lower Land"
+  cost 8.0
+  range 30.0
+  cooldown 0.3
+
+  name "Lightning"
+  cost 25.0
+  range 40.0
+  cooldown 1.0

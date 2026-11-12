@@ -205,6 +205,36 @@ hz_internal void wc_build_crack(WcEntities *e, const WcWorld *w, WcV3d cam) {
   }
 }
 
+// a follower: a small voxel person in the tribe's blue; a builder swings an arm
+hz_internal void wc_build_followers(WcEntities *e, const WcWorld *w, WcV3d cam) {
+  const WcTribe *t = e->tribe;
+  for (u32 i = 0; i < t->count; i++) {
+    const WcFollower *f = &t->f[i];
+    f32 sky, blk;
+    wc_light_at(w, (WcV3d){f->pos.x, f->pos.y + 0.6, f->pos.z}, &sky, &blk);
+    v3 base = {(f32)(f->pos.x - cam.x), (f32)(f->pos.y - cam.y), (f32)(f->pos.z - cam.z)};
+    f32 sw = m_sinf(f->walk * 5.0f) * 0.18f;
+    v3 white = {1, 1, 1};
+    wc_ebox(e, base, f->yaw, (v3){-0.08f, 0.2f, sw}, (v3){0.14f, 0.4f, 0.14f}, B_BLUE_WOOL, sky, blk, white);
+    wc_ebox(e, base, f->yaw, (v3){0.08f, 0.2f, -sw}, (v3){0.14f, 0.4f, 0.14f}, B_BLUE_WOOL, sky, blk, white);
+    wc_ebox(e, base, f->yaw, (v3){0, 0.62f, 0}, (v3){0.32f, 0.44f, 0.2f}, B_WHITE_WOOL, sky, blk, white);
+    f32 raise = f->swing > 0 ? -0.9f * m_absf(m_sinf(e->time * 10.0f)) : 0.0f;
+    wc_ebox(e, base, f->yaw, (v3){-0.22f, 0.62f, raise * 0.25f}, (v3){0.1f, 0.4f, 0.1f}, B_ORANGE_WOOL, sky, blk, white);
+    wc_ebox(e, base, f->yaw, (v3){0.22f, 0.62f, -raise * 0.25f}, (v3){0.1f, 0.4f, 0.1f}, B_ORANGE_WOOL, sky, blk, white);
+    wc_ebox(e, base, f->yaw, (v3){0, 1.0f, 0}, (v3){0.3f, 0.3f, 0.3f}, B_ORANGE_WOOL, sky, blk, white);
+    wc_ebox(e, base, f->yaw, (v3){0, 1.13f, 0.02f}, (v3){0.32f, 0.1f, 0.32f}, B_BLACK_WOOL, sky, blk, white);
+  }
+}
+
+// a lightning bolt: a thin glowing column from the sky to the strike
+hz_internal void wc_build_bolt(WcEntities *e, WcV3d cam) {
+  const WcTribe *t = e->tribe;
+  if (t->bolt_t <= 0) return;
+  v3 base = {(f32)(t->bolt_pos.x - cam.x), (f32)(t->bolt_pos.y - cam.y), (f32)(t->bolt_pos.z - cam.z)};
+  f32 w = 0.25f + 0.35f * (t->bolt_t / 0.35f);
+  wc_ebox(e, base, e->time * 7.0f, (v3){0, 40.0f, 0}, (v3){w, 80.0f, w}, B_GLOWSTONE, 1, 1, (v3){0.85f, 0.92f, 1.0f});
+}
+
 // a dropped bag: a spinning, bobbing crate where the player fell
 hz_internal void wc_build_drops(WcEntities *e, const WcWorld *w, WcV3d cam) {
   for (u32 i = 0; i < WC_MAX_DROPS; i++) {
@@ -248,6 +278,10 @@ WcEntityGeometry wc_entities_build(WcEntities *e, const WcWorld *w, WcV3d cam, f
   // mobs first: the vertex budget runs out on particles, never on enemies
   if (e->mobs) wc_build_mobs(e, w, cam);
   if (e->drops) wc_build_drops(e, w, cam);
+  if (e->tribe) {
+    wc_build_followers(e, w, cam);
+    wc_build_bolt(e, cam);
+  }
   wc_build_crack(e, w, cam);
   // particles: small axis-aligned cubes
   for (u32 i = 0; i < e->particle_count; i++) {
