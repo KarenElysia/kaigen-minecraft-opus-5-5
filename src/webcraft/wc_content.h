@@ -156,6 +156,9 @@ HZ_STRUCT_TYPEDEF(WcSaveData) {
   f32 camp_hp;
   BlobArray(WcSaveFollower) followers;
   BlobArray(WcSaveHut) huts;
+  // version 3: the temples
+  u32 powers_unlocked;
+  u32 temples_opened;
 };
 
 #endif

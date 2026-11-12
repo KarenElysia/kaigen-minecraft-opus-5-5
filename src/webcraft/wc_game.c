@@ -54,7 +54,7 @@ void wc_game_set_hour(WcGame *g, f32 hour) { g->day_time = m_fmodf((hour - 6.0f)
 
 void wc_game_select(WcGame *g, u32 slot) {
   g->selected = slot;
-  if (g->inv.slots[slot].item != B_AIR) wc_game_toast(g, wc_block_label[g->inv.slots[slot].item]);
+  if (g->inv.slots[slot].item != B_AIR) wc_game_toast(g, wc_item_label(g->inv.slots[slot].item));
 }
 
 void wc_game_apply_settings(WcGame *g) {
@@ -157,7 +157,7 @@ void wc_game_apply_save(WcGame *g, WcSaveData *sd) {
   wc_inv_clear(&g->inv);
   Array(WcSaveSlot) slots = blob_array_get(WcSaveSlot, &sd->slots);
   for (u32 i = 0; i < slots.len && i < WC_INV_SLOTS; i++)
-    if (slots.items[i].item < B_COUNT) g->inv.slots[i] = (WcSlot){(u16)slots.items[i].item, (u16)slots.items[i].count};
+    if (wc_item_valid(slots.items[i].item)) g->inv.slots[i] = (WcSlot){(u16)slots.items[i].item, (u16)slots.items[i].count};
   memzero_struct(&g->drops);
   if (sd->drops.size && sd->drop_slots.size) {
     Array(WcSaveDrop) drops = blob_array_get(WcSaveDrop, &sd->drops);
@@ -169,7 +169,7 @@ void wc_game_apply_save(WcGame *g, WcSaveData *sd) {
       d->life = drops.items[i].life;
       for (u32 k = 0; k < WC_INV_SLOTS && drops.items[i].first_slot + k < dslots.len; k++) {
         const WcSaveSlot *ds = &dslots.items[drops.items[i].first_slot + k];
-        if (ds->item < B_COUNT) d->slots[k] = (WcSlot){(u16)ds->item, (u16)ds->count};
+        if (wc_item_valid(ds->item)) d->slots[k] = (WcSlot){(u16)ds->item, (u16)ds->count};
       }
     }
   }
@@ -181,6 +181,8 @@ void wc_game_apply_save(WcGame *g, WcSaveData *sd) {
   tr->mana = sd->mana;
   if (sd->mana_max > 0) tr->mana_max = sd->mana_max;
   tr->camp_hp = sd->camp_hp;
+  tr->powers_unlocked = sd->powers_unlocked | 7u;
+  tr->temples_opened = sd->temples_opened;
   if (sd->followers.size) {
     Array(WcSaveFollower) fl = blob_array_get(WcSaveFollower, &sd->followers);
     for (u32 i = 0; i < fl.len && tr->count < WC_MAX_FOLLOWERS; i++)
@@ -272,9 +274,12 @@ hz_internal void wc_tick_water(WcGame *g) {
   tctx_temp_allocator_end(tmp);
 }
 
+void wc_water_source(WcGame *g, i32 x, i32 y, i32 z) { wc_schedule_water(g, x, y, z, true); }
+
 void wc_break_block(WcGame *g, WcRayHit h) {
   wc_entities_trigger_swing(&g->ents);
   if (h.id == B_BEDROCK) return;
+  if (wc_temple_interact(g, h.x, h.y, h.z)) return;
   if (wc_camp_is_totem(g, h.x, h.y, h.z)) {
     wc_camp_hit(g, g->tribe.def.totem_hit);
     return;
@@ -301,6 +306,7 @@ void wc_break_block(WcGame *g, WcRayHit h) {
 }
 
 void wc_place_block(WcGame *g, WcRayHit h) {
+  if (wc_temple_interact(g, h.x, h.y, h.z)) return;
   u8 id = (u8)g->inv.slots[g->selected].item;
   if (id == B_AIR) {
     if (g->survival) wc_game_toast(g, "Select a block to place");
@@ -407,7 +413,7 @@ hz_internal void wc_mine(WcGame *g, f32 dt) {
   g->mine_x = t->x;
   g->mine_y = t->y;
   g->mine_z = t->z;
-  f32 need = wc_camp_is_totem(g, t->x, t->y, t->z) ? 0.8f : wc_block_hardness(t->id);
+  f32 need = wc_camp_is_totem(g, t->x, t->y, t->z) ? 0.8f : wc_block_hardness(t->id) / wc_tool_speed(g->inv.slots[g->selected].item, t->id);
   g->mine_progress += dt;
   if (g->mine_progress >= need) {
     wc_break_block(g, *t);
@@ -1046,8 +1052,8 @@ hz_internal void wc_cmd_give(const HzCommandCtx *ctx, void *user) {
   String name = STR((char *)ctx->args, comma - 1);
   f64 n = 1;
   cstr_to_f64(ctx->args + comma, &n);
-  for (u32 id = 1; id < B_COUNT; id++) {
-    if (!str_equal(name, cstr_to_str(wc_block_label[id]))) continue;
+  for (u32 id = 1; id < WC_ITEM_END; id++) {
+    if (!wc_item_valid(id) || !str_equal(name, cstr_to_str(wc_item_label(id)))) continue;
     u32 left = wc_inv_add(&g->inv, (u16)id, (u32)n);
     if (left) log_warn("wc_give: % did not fit", fmt_u32(left));
     return;
@@ -1125,7 +1131,22 @@ hz_internal void wc_cmd_tribe_speed(const HzCommandCtx *ctx, void *user) {
   if (cstr_to_f64(ctx->args, &v) && v > 0) g->tribe.time_scale = (f32)v;
 }
 
-// wc_totem:<hp>: sets the totem's health; wc_guards:<n>: n camp guards at the totem, past the cap (test tools)
+// wc_unlock:<mask>: the unlocked powers, a bit each (63 for all six); wc_totem:<hp>: sets the totem's health; wc_guards:<n>: n camp guards at the totem, past the cap (test tools)
+// wc_temple:<k>: opens temple k as a click on its relic would (a test tool)
+hz_internal void wc_cmd_temple(const HzCommandCtx *ctx, void *user) {
+  WcGame *g = user;
+  f64 v = 0;
+  if (!cstr_to_f64(ctx->args, &v) || (u32)v >= WC_TEMPLES) return;
+  const WcTemple *tp = &g->tribe.temples[(u32)v];
+  if (tp->placed) wc_temple_interact(g, tp->x, tp->y + 1, tp->z);
+}
+
+hz_internal void wc_cmd_unlock(const HzCommandCtx *ctx, void *user) {
+  WcGame *g = user;
+  f64 v = 0;
+  if (cstr_to_f64(ctx->args, &v)) g->tribe.powers_unlocked = (u32)v | 7u;
+}
+
 hz_internal void wc_cmd_totem(const HzCommandCtx *ctx, void *user) {
   WcGame *g = user;
   f64 v = 0;
@@ -1259,6 +1280,7 @@ HZ_APP_API void app_init(AppMemory *memory) {
                  (u32)(memory->canvas_height * memory->dpr), memory->dpr);
   g->icons = ALLOC_ARRAY(a, GpuTexture, WC_BLOCK_IDS);
   wc_icons_upload(g->icons, g->icon_pixels, WC_ICON_SIZE);
+  wc_tool_icons_upload(g->icons, WC_ICON_SIZE);
   g->icon_pixels = NULL;
   g->scrim = wc_make_scrim();
   wc_entities_init(&g->ents, a, os_time_unix_ms());
@@ -1309,6 +1331,8 @@ HZ_APP_API void app_init(AppMemory *memory) {
   hz_command_register("wc_lightfear", wc_cmd_lightfear, g);
   hz_command_register("wc_mob_at", wc_cmd_mob_at, g);
   hz_command_register("wc_totem", wc_cmd_totem, g);
+  hz_command_register("wc_unlock", wc_cmd_unlock, g);
+  hz_command_register("wc_temple", wc_cmd_temple, g);
   hz_command_register("wc_guards", wc_cmd_guards, g);
 #ifdef DEBUG
   hz_command_register("wc_dev", wc_cmd_dev, g);

@@ -148,5 +148,51 @@ void wc_icons_upload(GpuTexture *out, u8 *pixels, u32 size) {
                                                  .is_srgb = true});
 }
 
+// 16x16 pixel art: H head, h head shade, S handle, s handle shade, . clear
+hz_internal const char *const WC_PICKAXE_ART[16] = {
+    "................", "...hHHHHHHh.....", "..hHHHhhHHHh....", ".hHH.....hHHh...",
+    ".hH.......SHHh..", ".h.......Ss.Hh..", ".........Ss..h..", "........Ss......",
+    ".......Ss.......", "......Ss........", ".....Ss.........", "....Ss..........",
+    "...Ss...........", "..Ss............", ".Ss.............", "................"};
+hz_internal const char *const WC_AXE_ART[16] = {
+    "................", ".......hHHh.....", "......hHHHHh....", ".....hHHHHHHh...",
+    ".....hHHHHHSh...", "......hHHHSs....", "........HSs.....", ".......Ss.......",
+    "......Ss........", ".....Ss.........", "....Ss..........", "...Ss...........",
+    "..Ss............", ".Ss.............", "................", "................"};
+
+// the tools' icons: the art scaled up, the head in the material's colour (wood, stone, iron)
+void wc_tool_icons_upload(GpuTexture *out, u32 size) {
+  static const u8 HEAD[3][3] = {{176, 132, 78}, {138, 138, 142}, {226, 226, 232}};
+  TempAllocator tmp = tctx_temp_allocator_begin(NULL);
+  u8 *px = ALLOC_ARRAY(&tmp.allocator, u8, size * size * 4);
+  for (u32 k = 0; k < WC_ITEM_END - WC_ITEM_FIRST; k++) {
+    const char *const *art = k < 3 ? WC_PICKAXE_ART : WC_AXE_ART;
+    const u8 *head = HEAD[k % 3];
+    mem_zero(px, size * size * 4);
+    for (u32 y = 0; y < size; y++)
+      for (u32 x = 0; x < size; x++) {
+        char c = art[y * 16 / size][x * 16 / size];
+        u8 *o = px + (y * size + x) * 4;
+        f32 shade = c == 'h' ? 0.62f : 1.0f;
+        if (c == 'H' || c == 'h') {
+          o[0] = (u8)(head[0] * shade);
+          o[1] = (u8)(head[1] * shade);
+          o[2] = (u8)(head[2] * shade);
+          o[3] = 255;
+        } else if (c == 'S' || c == 's') {
+          f32 t = c == 's' ? 0.65f : 1.0f;
+          o[0] = (u8)(120 * t);
+          o[1] = (u8)(84 * t);
+          o[2] = (u8)(48 * t);
+          o[3] = 255;
+        }
+      }
+    out[WC_ITEM_FIRST + k] = gpu_make_texture(&(GpuTextureDesc){.data = px, .size = size * size * 4,
+                                                                .data_type = GPU_TEXTURE_DATA_RGBA8, .width = size,
+                                                                .height = size, .is_srgb = true});
+  }
+  tctx_temp_allocator_end(tmp);
+}
+
 #undef WC_ICON_SS
 #undef WC_ICON_FACES

@@ -135,6 +135,27 @@ void wc_inv_return_held(WcInventory *inv) {
   else inv->held.count = (u16)left;
 }
 
+hz_internal const char *const WC_ITEM_LABELS[WC_ITEM_END - WC_ITEM_FIRST] = {
+    "Wooden Pickaxe", "Stone Pickaxe", "Iron Pickaxe", "Wooden Axe", "Stone Axe", "Iron Axe"};
+
+b32 wc_item_valid(u32 id) { return (id >= 1 && id < B_COUNT) || (id >= WC_ITEM_FIRST && id < WC_ITEM_END); }
+
+const char *wc_item_label(u32 id) {
+  if (id >= 1 && id < B_COUNT) return wc_block_label[id];
+  if (id >= WC_ITEM_FIRST && id < WC_ITEM_END) return WC_ITEM_LABELS[id - WC_ITEM_FIRST];
+  return "?";
+}
+
+// pickaxes work on stone and ore, axes on wood; wood x2, stone x3, iron x5
+f32 wc_tool_speed(u16 item, u8 block) {
+  if (item < WC_ITEM_FIRST || item >= WC_ITEM_END) return 1.0f;
+  u32 k = item - WC_ITEM_FIRST;
+  b32 axe = k >= 3;
+  WcMaterial m = wc_material_of(block);
+  if (axe ? m != WC_MAT_WOOD : m != WC_MAT_STONE) return 1.0f;
+  return k % 3 == 0 ? 2.0f : k % 3 == 1 ? 3.0f : 5.0f;
+}
+
 // seconds to break a block by hand in survival; 0 breaks at once. creative always breaks at once
 f32 wc_block_hardness(u8 id) {
   switch (id) {

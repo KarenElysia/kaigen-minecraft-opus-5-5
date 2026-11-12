@@ -235,6 +235,19 @@ hz_internal void wc_build_bolt(WcEntities *e, WcV3d cam) {
   wc_ebox(e, base, e->time * 7.0f, (v3){0, 40.0f, 0}, (v3){w, 80.0f, w}, B_GLOWSTONE, 1, 1, (v3){0.85f, 0.92f, 1.0f});
 }
 
+// a pillar of light: a pale column from the ground to the sky while the power burns
+hz_internal void wc_build_lights(WcEntities *e, WcV3d cam) {
+  const WcTribe *t = e->tribe;
+  for (u32 i = 0; i < WC_MAX_LIGHTS; i++) {
+    const WcLightZone *z = &t->lights[i];
+    if (z->left <= 0) continue;
+    f32 fade = m_minf(1.0f, z->left / 1.5f);
+    v3 base = {(f32)(z->pos.x - cam.x), (f32)(z->pos.y - cam.y), (f32)(z->pos.z - cam.z)};
+    wc_ebox(e, base, e->time * 0.8f, (v3){0, 20.0f, 0}, (v3){0.5f * fade, 40.0f, 0.5f * fade}, B_GLOWSTONE, 1, 1,
+            (v3){1.0f, 0.95f, 0.7f});
+  }
+}
+
 // a dropped bag: a spinning, bobbing crate where the player fell
 hz_internal void wc_build_drops(WcEntities *e, const WcWorld *w, WcV3d cam) {
   for (u32 i = 0; i < WC_MAX_DROPS; i++) {
@@ -272,6 +285,19 @@ hz_internal void wc_build_mobs(WcEntities *e, const WcWorld *w, WcV3d cam) {
   }
 }
 
+// a box in the held-item frame, drawn with a block's textures (the hand flag keeps it on the camera)
+hz_internal void wc_hand_box(WcEntities *e, m4 rot, v3 c, v3 sz, u8 block, f32 sky, f32 blk) {
+  v3 white = {1, 1, 1};
+  for (u32 f = 0; f < WC_EFACES; f++) {
+    u32 layer = wc_face_tex[block][f];
+    for (u32 k = 0; k < WC_ECORNERS; k++) {
+      const u8 *q = WC_ENT_CORNERS[f][k];
+      v3 p = m4_mulv3(rot, (v3){c.x + (q[0] - 0.5f) * sz.x, c.y + (q[1] - 0.5f) * sz.y, c.z + (q[2] - 0.5f) * sz.z}, 1.0f);
+      wc_evtx(e, p, WC_ENT_UV[k][0], WC_ENT_UV[k][1], layer, f, sky, blk, 128, white);
+    }
+  }
+}
+
 WcEntityGeometry wc_entities_build(WcEntities *e, const WcWorld *w, WcV3d cam, f32 yaw, f32 pitch, u8 item, f32 bob,
                                    f32 bob_amount, b32 show_hand) {
   e->vert_count = 0;
@@ -281,6 +307,7 @@ WcEntityGeometry wc_entities_build(WcEntities *e, const WcWorld *w, WcV3d cam, f
   if (e->tribe) {
     wc_build_followers(e, w, cam);
     wc_build_bolt(e, cam);
+    wc_build_lights(e, cam);
   }
   wc_build_crack(e, w, cam);
   // particles: small axis-aligned cubes
@@ -338,7 +365,16 @@ WcEntityGeometry wc_entities_build(WcEntities *e, const WcWorld *w, WcV3d cam, f
     rot = m4_rotate_x(rot, -sw * 0.9f);
     rot = m4_rotate_y(rot, sw * 0.35f);
     b32 sprite = wc_shape[shown] == WC_SHAPE_CROSS || wc_shape[shown] == WC_SHAPE_TORCH;
-    if (sprite) {
+    if (item >= WC_ITEM_FIRST) {
+      // a tool: a log handle and a head of wood, cobblestone or quartz
+      u32 tk = item - WC_ITEM_FIRST;
+      u8 head_block = tk % 3 == 0 ? B_OAK_PLANKS : tk % 3 == 1 ? B_COBBLESTONE : B_QUARTZ_BLOCK;
+      rot = m4_rotate_x(rot, -0.5f);
+      rot = m4_rotate_z(rot, 0.25f);
+      wc_hand_box(e, rot, (v3){0, -0.02f, 0}, (v3){0.07f, 0.55f, 0.07f}, B_OAK_LOG, sky, blk);
+      if (tk < 3) wc_hand_box(e, rot, (v3){0, 0.27f, 0}, (v3){0.36f, 0.08f, 0.09f}, head_block, sky, blk);
+      else wc_hand_box(e, rot, (v3){0.1f, 0.24f, 0}, (v3){0.22f, 0.24f, 0.07f}, head_block, sky, blk);
+    } else if (sprite) {
       rot = m4_rotate_y(rot, -0.35f);
       rot = m4_rotate_z(rot, 0.25f);
       rot = m4_scaled(rot, (v3){0.5f, 0.5f, 0.5f});

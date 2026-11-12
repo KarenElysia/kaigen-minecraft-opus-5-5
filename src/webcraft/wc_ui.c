@@ -773,15 +773,15 @@ hz_internal void wc_inv_cell(WcGame *g, u32 slot, f32 cell, f32 icon) {
 // the recipe list beside the bag: click crafts once, shift+click crafts as many as the bag allows
 hz_internal void wc_craft_list(WcGame *g, f32 icon) {
   const WcUiProfile *th = &g->theme;
-  f32 small = icon * 0.7f;
-  ui_element({.layout = {.sizing = {.width = ui_sizing_fixed(250)}, .layout_direction = UI_TOP_TO_BOTTOM, .child_gap = 6}}) {
+  f32 small = icon * 0.55f; // 12 recipes have to fit the screen
+  ui_element({.layout = {.sizing = {.width = ui_sizing_fixed(250)}, .layout_direction = UI_TOP_TO_BOTTOM, .child_gap = 3}}) {
     ui_text(ui_string("Crafting"), ui_text_config({.fontSize = 16, .weight = UI_FONT_BOLD, .textColor = WC_C_TEXT}));
     if (g->craft.count == 0) wc_muted(th, "No recipes loaded.", 13);
     for (u32 i = 0; i < g->craft.count; i++) {
       const WcRecipeRt *r = &g->craft.items[i];
       b32 can = wc_craft_can(g, i);
       ui_element({.id = ui_idi("CraftRow", i),
-                  .layout = {.sizing = {.width = ui_sizing_grow(0)}, .child_gap = 6, .padding = ui_padding_all(6),
+                  .layout = {.sizing = {.width = ui_sizing_grow(0)}, .child_gap = 5, .padding = ui_padding_all(3),
                              .child_alignment = {.y = UI_ALIGN_Y_CENTER}},
                   .background_color = WC_C(th->slot_bg),
                   .corner_radius = ui_corner_radius(th->slot_radius),
@@ -803,7 +803,7 @@ hz_internal void wc_craft_list(WcGame *g, f32 icon) {
                   ui_text_config({.fontSize = 12, .textColor = WC_C_MUTED}));
         }
         ui_text(ui_string("\xe2\x86\x92"), ui_text_config({.fontSize = 14, .textColor = WC_C_MUTED}));
-        ui_element({.layout = {.sizing = {.width = ui_sizing_fixed(icon * 0.85f), .height = ui_sizing_fixed(icon * 0.85f)}},
+        ui_element({.layout = {.sizing = {.width = ui_sizing_fixed(icon * 0.62f), .height = ui_sizing_fixed(icon * 0.62f)}},
                     .image = {.texture = g->icons[r->out]}, .aspect_ratio = {1.0f}}) {}
         ui_text(wc_uistr(str_format(&ca, "%", fmt_u32(r->out_count))),
                 ui_text_config({.fontSize = 13, .weight = UI_FONT_BOLD, .textColor = WC_C_TEXT}));
@@ -1044,7 +1044,8 @@ hz_noinline hz_internal void wc_hud_vitals(WcGame *g) {
     Allocator wa = wc_frame_alloc();
     String line = tr->victory
                       ? str_format(&wa, "VICTORY - the island is yours (no more growth)  |  Followers %", fmt_u32(tr->count))
-                      : str_format(&wa, "Followers %  |  Enemy totem % / %  |  Gloom guards %%", fmt_u32(tr->count),
+                      : str_format(&wa, "Followers %  |  Temples %/%  |  Enemy totem % / %  |  Gloom guards %%", fmt_u32(tr->count),
+                                   fmt_u32((u32)__builtin_popcount(tr->temples_opened)), fmt_u32(WC_TEMPLES),
                                    fmt_u32((u32)(tr->camp_hp + 0.99f)), fmt_u32((u32)tr->def.camp_hp),
                                    fmt_u32(wc_mobs_camp_count(&g->mobs)), fmt_cstr(g->mobs.raid_active ? "  |  RAID" : ""));
     ui_element({.id = ui_id("CampBar"),
@@ -1150,7 +1151,7 @@ hz_noinline hz_internal void wc_hud_overlays(WcGame *g) {
                 .floating = {.attach_to = UI_ATTACH_TO_ROOT,
                              .attach_points = {.element = UI_ATTACH_POINT_CENTER_BOTTOM,
                                                .parent = UI_ATTACH_POINT_CENTER_BOTTOM},
-                             .offset = {0, -(14 * th->scale + th->slot_size + 52)},
+                             .offset = {0, -(14 * th->scale + th->slot_size + 96)},
                              .z_index = 6,
                              .pointer_capture_mode = UI_POINTER_CAPTURE_MODE_PASSTHROUGH},
                 .opacity = opt_some(f32, t)}) {

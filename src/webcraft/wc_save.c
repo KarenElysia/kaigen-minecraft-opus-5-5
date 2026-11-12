@@ -2,7 +2,7 @@
 
 // one saved world in the engine's os_store: a reflected blob split into 15 KB parts, part 0 written last
 
-#define WC_SAVE_VERSION 2
+#define WC_SAVE_VERSION 3
 #define WC_SAVE_AUTOSAVE_SECONDS 30.0f
 #define WC_SAVE_MOVED_BLOCKS 4.0
 
@@ -209,6 +209,8 @@ hz_internal b32 wc_save_build(WcGame *g) {
   root->mana = tr->mana;
   root->mana_max = tr->mana_max;
   root->camp_hp = tr->camp_hp;
+  root->powers_unlocked = tr->powers_unlocked;
+  root->temples_opened = tr->temples_opened;
   for (u32 i = 0; i < tr->count; i++)
     fols[i] = (WcSaveFollower){(f32)tr->f[i].pos.x, (f32)tr->f[i].pos.y, (f32)tr->f[i].pos.z};
   u32 hi = 0;

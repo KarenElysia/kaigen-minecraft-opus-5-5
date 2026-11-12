@@ -1,7 +1,7 @@
 type WcRecipeAsset
 version 1
 ---
-recipes 6
+recipes 12
   out "Oak Planks"
   out_count 4
   a "Oak Log"
@@ -53,6 +53,60 @@ recipes 6
   a_count 1
   b "-"
   b_count 0
+  c "-"
+  c_count 0
+
+  out "Wooden Pickaxe"
+  out_count 1
+  a "Oak Planks"
+  a_count 3
+  b "-"
+  b_count 0
+  c "-"
+  c_count 0
+
+  out "Stone Pickaxe"
+  out_count 1
+  a "Cobblestone"
+  a_count 3
+  b "Oak Planks"
+  b_count 1
+  c "-"
+  c_count 0
+
+  out "Iron Pickaxe"
+  out_count 1
+  a "Iron Ore"
+  a_count 3
+  b "Oak Planks"
+  b_count 1
+  c "-"
+  c_count 0
+
+  out "Wooden Axe"
+  out_count 1
+  a "Oak Planks"
+  a_count 2
+  b "Oak Log"
+  b_count 1
+  c "-"
+  c_count 0
+
+  out "Stone Axe"
+  out_count 1
+  a "Cobblestone"
+  a_count 2
+  b "Oak Log"
+  b_count 1
+  c "-"
+  c_count 0
+
+  out "Iron Axe"
+  out_count 1
+  a "Iron Ore"
+  a_count 2
+  b "Oak Log"
+  b_count 1
   c "-"
   c_count 0
 

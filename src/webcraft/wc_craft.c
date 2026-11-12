@@ -6,6 +6,8 @@ hz_internal u16 wc_block_by_label(StringBlob *name) {
   String s = cstr_to_str(string_blob_get(name));
   for (u32 id = 1; id < B_COUNT; id++)
     if (str_equal(s, cstr_to_str(wc_block_label[id]))) return (u16)id;
+  for (u32 id = WC_ITEM_FIRST; id < WC_ITEM_END; id++)
+    if (str_equal(s, cstr_to_str(wc_item_label(id)))) return (u16)id;
   return 0;
 }
 

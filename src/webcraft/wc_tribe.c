@@ -24,13 +24,15 @@ hz_internal void wc_tribe_defaults(WcTribe *t) {
                         .mana_regen = 0.2f, .site_min = 8, .site_max = 24, .follower_hp = 6, .flee_radius = 7,
                         .camp_hp = 60, .camp_spawn_period = 30, .camp_guard_radius = 10, .totem_hit = 6,
                         .camp_cap_start = 4, .camp_cap_max = 12, .camp_raid_min = 4};
-  t->power_count = 3;
-  wc_set_power_name(t, 0, "Raise Land");
-  wc_set_power_name(t, 1, "Lower Land");
-  wc_set_power_name(t, 2, "Lightning");
-  t->powers[0] = (WcPowerDef){.cost = 8, .range = 30, .cooldown = 0.3f};
-  t->powers[1] = t->powers[0];
-  t->powers[2] = (WcPowerDef){.cost = 25, .range = 40, .cooldown = 1};
+  t->power_count = 6;
+  const char *names[6] = {"Raise Land", "Lower Land", "Lightning", "Light", "Flood", "Dawn"};
+  const WcPowerDef defs[6] = {{.cost = 8, .range = 30, .cooldown = 0.3f}, {.cost = 8, .range = 30, .cooldown = 0.3f},
+                              {.cost = 25, .range = 40, .cooldown = 1},   {.cost = 15, .range = 30, .cooldown = 1},
+                              {.cost = 35, .range = 30, .cooldown = 2},   {.cost = 40, .range = 0, .cooldown = 120}};
+  for (u32 i = 0; i < 6; i++) {
+    wc_set_power_name(t, i, names[i]);
+    t->powers[i] = defs[i];
+  }
 }
 
 void wc_tribe_init(WcGame *g) {
@@ -53,7 +55,11 @@ void wc_tribe_reset(WcGame *g) {
   t->mana = t->def.mana_start;
   t->mana_max = t->def.mana_base_max;
   t->power_selected = 0;
-  t->cast_cd = 0;
+  memzero_struct(&t->power_cd);
+  memzero_struct(&t->lights);
+  memzero_struct(&t->temples);
+  t->powers_unlocked = 7;
+  t->temples_opened = 0;
   t->camp_founded = false;
   t->restored = false;
   t->camp_hp = 0;
@@ -315,14 +321,16 @@ void wc_tribe_update(WcGame *g, f32 dt_real) {
   WcTribe *t = &g->tribe;
   wc_tribe_load(g);
   t->bolt_t = m_maxf(0, t->bolt_t - dt_real);
+  for (u32 i = 0; i < WC_MAX_POWERS; i++) t->power_cd[i] = m_maxf(0, t->power_cd[i] - dt_real);
+  for (u32 i = 0; i < WC_MAX_LIGHTS; i++) t->lights[i].left = m_maxf(0, t->lights[i].left - dt_real);
   if (!g->island || !g->started || g->mode != WC_MODE_PLAYING) {
     t->cast_flash = m_maxf(0, t->cast_flash - dt_real);
     return;
   }
   f32 dt = dt_real * t->time_scale;
-  t->cast_cd -= dt_real;
   t->cast_flash = m_maxf(0, t->cast_flash - dt_real);
   if (!t->founded && !wc_found_sanctuary(g)) return;
+  wc_temples_update(g);
   WcWorld *w = &g->world;
   u32 done = 0, building = 0;
   for (u32 i = 0; i < WC_MAX_HUTS; i++) {
@@ -523,7 +531,12 @@ void wc_tribe_update(WcGame *g, f32 dt_real) {
 void wc_power_cycle(WcGame *g) {
   WcTribe *t = &g->tribe;
   if (t->power_count == 0) return;
-  t->power_selected = (t->power_selected + 1) % t->power_count;
+  for (u32 step = 1; step <= t->power_count; step++) {
+    u32 next = (t->power_selected + step) % t->power_count;
+    if (g->island && !(t->powers_unlocked & (1u << next))) continue; // the island's powers come from its temples
+    t->power_selected = next;
+    break;
+  }
   wc_game_toast(g, t->power_name[t->power_selected]);
 }
 
@@ -532,6 +545,52 @@ hz_internal i32 wc_column_top(const WcWorld *w, i32 x, i32 z, i32 y_hint) {
   for (i32 y = y_hint + 4; y > y_hint - 8 && y > 0; y--)
     if (wc_solid[wc_world_block(w, x, y, z)] == 1) return y;
   return -1;
+}
+
+// a pillar of light at the target: for ten seconds enemies inside burn and keep out
+hz_internal u32 wc_light_pillar(WcGame *g, WcRayHit hit) {
+  WcTribe *t = &g->tribe;
+  u32 slot = 0;
+  for (u32 i = 0; i < WC_MAX_LIGHTS; i++) {
+    if (t->lights[i].left <= 0) {
+      slot = i;
+      break;
+    }
+    if (t->lights[i].left < t->lights[slot].left) slot = i;
+  }
+  t->lights[slot] = (WcLightZone){.pos = {hit.x + 0.5, hit.y + 1.0, hit.z + 0.5}, .left = WC_LIGHT_SECONDS};
+  return 1;
+}
+
+// a 5x5 patch of water on the ground round the target: a wall no enemy and no follower crosses
+hz_internal u32 wc_flood(WcGame *g, WcRayHit hit) {
+  WcWorld *w = &g->world;
+  u32 changed = 0;
+  for (i32 dz = -2; dz <= 2; dz++)
+    for (i32 dx = -2; dx <= 2; dx++) {
+      i32 x = hit.x + dx, z = hit.z + dz;
+      i32 ty = wc_column_top(w, x, z, hit.y);
+      if (ty < 1 || ty >= WC_HEIGHT - 3) continue;
+      u8 above = wc_world_block(w, x, ty + 1, z);
+      if (above != B_AIR && !wc_replaceable[above]) continue;
+      if (wc_world_set_block(w, x, ty + 1, z, B_WATER, true)) {
+        wc_water_source(g, x, ty + 1, z);
+        changed++;
+      }
+    }
+  return changed;
+}
+
+// dawn comes at once: the night ends and the enemy is scorched
+hz_internal u32 wc_dawn(WcGame *g) {
+  g->day_time = 0.0f;
+  for (u32 i = 0; i < g->mobs.count; i++) {
+    g->mobs.items[i].health -= 8;
+    g->mobs.items[i].hurt_t = 0.5f;
+  }
+  g->flash = 1;
+  wc_game_toast(g, "Dawn breaks");
+  return 1;
 }
 
 // a bolt at the target: hurts the guards close to it, and the totem if it is near
@@ -593,21 +652,39 @@ hz_internal u32 wc_terraform(WcGame *g, WcRayHit hit, b32 raise) {
 b32 wc_power_cast(WcGame *g) {
   WcTribe *t = &g->tribe;
   if (t->power_count == 0 || g->mode != WC_MODE_PLAYING) return false;
-  const WcPowerDef *p = &t->powers[t->power_selected];
-  if (t->cast_cd > 0) return false;
+  u32 sel = t->power_selected;
+  const WcPowerDef *p = &t->powers[sel];
+  if (g->island && !(t->powers_unlocked & (1u << sel))) {
+    wc_game_toast(g, "Locked: open an ancient temple");
+    return false;
+  }
+  if (t->power_cd[sel] > 0) return false;
   b32 free_cast = !g->survival;
   if (!free_cast && t->mana < p->cost) {
     wc_game_toast(g, "Not enough mana");
     return false;
   }
-  WcRayHit hit = wc_raycast(&g->world, wc_player_eye(&g->player), wc_player_forward(&g->player), p->range);
-  if (!hit.hit) return false;
-  u32 changed = t->power_selected == 2 ? wc_lightning(g, hit) : wc_terraform(g, hit, t->power_selected == 0);
+  WcRayHit hit = {0};
+  if (sel != WC_POWER_DAWN) {
+    hit = wc_raycast(&g->world, wc_player_eye(&g->player), wc_player_forward(&g->player), p->range);
+    if (!hit.hit) return false;
+  }
+  u32 changed = 0;
+  switch (sel) {
+  case WC_POWER_RAISE: changed = wc_terraform(g, hit, true); break;
+  case WC_POWER_LOWER: changed = wc_terraform(g, hit, false); break;
+  case WC_POWER_LIGHTNING: changed = wc_lightning(g, hit); break;
+  case WC_POWER_LIGHT: changed = wc_light_pillar(g, hit); break;
+  case WC_POWER_FLOOD: changed = wc_flood(g, hit); break;
+  default: changed = wc_dawn(g); break;
+  }
   if (changed == 0) return false;
   if (!free_cast) t->mana -= p->cost;
-  t->cast_cd = p->cooldown;
+  t->power_cd[sel] = p->cooldown;
   t->cast_flash = 0.25f;
-  wc_entities_spawn_break(&g->ents, hit.id, hit.x, hit.y + 1, hit.z);
-  wc_audio_place(&g->audio, hit.id);
+  if (hit.hit) {
+    wc_entities_spawn_break(&g->ents, hit.id, hit.x, hit.y + 1, hit.z);
+    wc_audio_place(&g->audio, hit.id);
+  }
   return true;
 }

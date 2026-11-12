@@ -113,6 +113,11 @@ hz_internal b32 wc_mob_blocked_ahead(const WcMobs *m, const WcWorld *w, const Wc
   i32 bx = wc_floor_i(ax), bz = wc_floor_i(az), by = wc_floor_i(mob->pos.y + 0.1);
   if (wc_world_block(w, bx, by, bz) == B_WATER) return true;
   if ((wc_world_light(w, bx, by, bz) & 15) >= (u32)m->def.light_fear) return true;
+  for (u32 i = 0; i < WC_MAX_LIGHTS; i++) {
+    if (m->lights[i].left <= 0) continue;
+    f64 lx = ax - m->lights[i].pos.x, lz = az - m->lights[i].pos.z;
+    if (lx * lx + lz * lz < (WC_LIGHT_RADIUS + 1.0) * (WC_LIGHT_RADIUS + 1.0)) return true;
+  }
   for (i32 d = 1; d <= 3; d++)
     if (wc_mob_solid(w, bx, by - d, bz)) return false;
   return true;
@@ -273,6 +278,15 @@ void wc_mobs_update(WcMobs *m, f32 dt, const WcWorld *w, WcV3d player, b32 night
       mob.health -= m->def.burn_per_sec * dt;
       mob.hurt_t = 0.1f;
     }
+    // a pillar of light scorches whatever stands in it
+    for (u32 z = 0; z < WC_MAX_LIGHTS; z++) {
+      if (m->lights[z].left <= 0) continue;
+      f64 lx = mob.pos.x - m->lights[z].pos.x, lz = mob.pos.z - m->lights[z].pos.z;
+      if (lx * lx + lz * lz < (f64)WC_LIGHT_RADIUS * WC_LIGHT_RADIUS) {
+        mob.health -= 3.0f * dt;
+        mob.hurt_t = 0.1f;
+      }
+    }
     if (mob.health <= 0) continue;
     if (wc_world_is_ready(w, mob.pos.x, mob.pos.z)) wc_mob_step(m, &mob, dt, w, player, damage, knock, tribe);
     m->items[kept++] = mob;
@@ -402,6 +416,7 @@ void wc_survival_update(WcGame *g, f32 dt) {
   f32 damage = 0;
   v3 knock = {0, 0, 0};
   // on the island the enemy comes from its camp; a few wanderers return once the camp has fallen
+  for (u32 i = 0; i < WC_MAX_LIGHTS; i++) g->mobs.lights[i] = g->tribe.lights[i];
   g->mobs.natural_cap = g->island ? (g->tribe.victory ? 2 : 0) : g->mobs.max_count;
   wc_mobs_update(&g->mobs, dt, &g->world, p->pos, night, &damage, &knock, g->island ? &g->tribe : NULL);
   // the island has an edge: past 1.2 radii the sea turns the player back

@@ -117,6 +117,23 @@ b32 wc_inv_take_one(WcInventory *inv, u32 slot);
 // minecraft's slot click: pick up, place, merge, swap; right takes half / places one; shift moves hotbar <-> backpack
 void wc_inv_click(WcInventory *inv, u32 slot, b32 right, b32 shift);
 void wc_inv_return_held(WcInventory *inv);
+// items past the blocks: tools (ids 200..205), drawn as generated icons
+#define WC_ITEM_FIRST 200
+typedef enum {
+  WC_ITEM_WOOD_PICKAXE = WC_ITEM_FIRST,
+  WC_ITEM_STONE_PICKAXE,
+  WC_ITEM_IRON_PICKAXE,
+  WC_ITEM_WOOD_AXE,
+  WC_ITEM_STONE_AXE,
+  WC_ITEM_IRON_AXE,
+  WC_ITEM_END,
+} WcItem;
+// name of a block or a tool; "?" for an id that is neither
+const char *wc_item_label(u32 id);
+b32 wc_item_valid(u32 id);
+// how many times faster the tool breaks that block (1 for the wrong tool or no tool)
+f32 wc_tool_speed(u16 item, u8 block);
+
 // what breaking a block puts in the bag: 0 for nothing
 u16 wc_block_drop(u8 id);
 // seconds to break a block by hand in survival (0 = at once)
@@ -190,6 +207,23 @@ typedef struct {
 
 typedef struct WcTribe WcTribe;
 
+#define WC_MAX_LIGHTS 4
+#define WC_TEMPLES 3
+#define WC_LIGHT_RADIUS 6.0f
+#define WC_LIGHT_SECONDS 10.0f
+
+typedef struct {
+  WcV3d pos;
+  f32 left; // seconds the pillar of light still burns
+} WcLightZone;
+
+// an ancient temple: a ruin with a sealed relic that unlocks a divine power when opened
+typedef struct {
+  i32 x, z, y; // centre column and the standing level of the floor
+  u32 cell;    // the next block cell of the structure to place
+  b32 placed;
+} WcTemple;
+
 typedef struct {
   WcV3d pos;
   v3 vel;
@@ -215,6 +249,7 @@ typedef struct {
   WcV3d totem;
   f32 guard_radius;
   u32 paths_left;    // route searches this frame
+  WcLightZone lights[WC_MAX_LIGHTS]; // copied from the tribe each frame: enemies burn and keep out
 } WcMobs;
 
 void wc_mobs_init(WcMobs *m, Allocator *alloc, u64 seed);
@@ -257,6 +292,16 @@ void wc_drops_add(WcDrops *d, WcV3d pos, const WcInventory *inv);
 #define WC_HUT_SIZE 5          // footprint in blocks, an odd number
 #define WC_MAX_POWERS 8
 
+// the order of assets/powers.hzt
+typedef enum {
+  WC_POWER_RAISE,
+  WC_POWER_LOWER,
+  WC_POWER_LIGHTNING,
+  WC_POWER_LIGHT,
+  WC_POWER_FLOOD,
+  WC_POWER_DAWN,
+} WcPowerId;
+
 typedef enum {
   WC_FOL_IDLE,
   WC_FOL_GO_SITE,
@@ -292,7 +337,11 @@ struct WcTribe {
   WcPowerDef powers[WC_MAX_POWERS];
   char power_name[WC_MAX_POWERS][24];
   u32 power_count, power_selected;
-  f32 cast_cd, cast_flash;
+  f32 power_cd[WC_MAX_POWERS], cast_flash;
+  u32 powers_unlocked;  // bit per power; the first three from the start
+  u32 temples_opened;   // bit per temple
+  WcTemple temples[WC_TEMPLES];
+  WcLightZone lights[WC_MAX_LIGHTS];
   // the enemy camp and the end of the game
   WcV3d totem;
   b32 camp_founded, restored; // restored: loaded from a save, so no starting followers
@@ -420,6 +469,8 @@ void wc_audio_thunder(WcAudio *a, f32 delay, f32 strength);
 void wc_icons_raster(u8 *pixels, const WcTextureData *tex, u32 size);
 // main lane: one icon texture per block id from the rasterised pixels (invalid for air)
 void wc_icons_upload(GpuTexture *out, u8 *pixels, u32 size);
+// main lane: generated icons for the tools (out[WC_ITEM_FIRST ..])
+void wc_tool_icons_upload(GpuTexture *out, u32 size);
 
 // ---- settings ----
 
@@ -613,6 +664,11 @@ void wc_camp_update(WcGame *g, f32 dt);
 // block of the totem: hitting it hurts the camp instead of breaking it
 b32 wc_camp_is_totem(const WcGame *g, i32 x, i32 y, i32 z);
 void wc_camp_hit(WcGame *g, f32 damage);
+// the ancient temples: built over a few frames, a right click on the relic opens one
+void wc_temples_update(WcGame *g);
+b32 wc_temple_interact(WcGame *g, i32 x, i32 y, i32 z);
+// a water source that spreads like a placed one
+void wc_water_source(WcGame *g, i32 x, i32 y, i32 z);
 void wc_craft_init(WcGame *g);
 void wc_craft_update(WcGame *g);
 // ingredients in the bag and room for the result

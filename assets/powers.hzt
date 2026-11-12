@@ -1,7 +1,7 @@
 type WcPowerAsset
 version 1
 ---
-defs 3
+defs 6
   name "Raise Land"
   cost 8.0
   range 30.0
@@ -16,3 +16,18 @@ defs 3
   cost 25.0
   range 40.0
   cooldown 1.0
+
+  name "Light"
+  cost 15.0
+  range 30.0
+  cooldown 1.0
+
+  name "Flood"
+  cost 35.0
+  range 30.0
+  cooldown 2.0
+
+  name "Dawn"
+  cost 40.0
+  range 0.0
+  cooldown 120.0
