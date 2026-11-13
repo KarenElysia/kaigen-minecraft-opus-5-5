@@ -593,6 +593,50 @@ hz_internal u32 wc_dawn(WcGame *g) {
   return 1;
 }
 
+// leaves, plants and tree trunks burn; planks and stone never do
+hz_internal b32 wc_burns(u8 b) {
+  switch (b) {
+  case B_OAK_LOG: case B_BIRCH_LOG: case B_SPRUCE_LOG:
+  case B_OAK_LEAVES: case B_BIRCH_LEAVES: case B_SPRUCE_LEAVES:
+  case B_TALL_GRASS: case B_FERN: case B_DEAD_BUSH: case B_CACTUS: case B_SUGAR_CANE:
+  case B_DANDELION: case B_POPPY: case B_CORNFLOWER: case B_DAISY:
+  case B_RED_MUSHROOM: case B_BROWN_MUSHROOM: return true;
+  default: return false;
+  }
+}
+
+// a follower's hut is built of logs, so the fire keeps clear of it
+hz_internal b32 wc_in_hut(const WcTribe *t, i32 x, i32 y, i32 z) {
+  const i32 h = WC_HUT_SIZE / 2;
+  for (u32 i = 0; i < WC_MAX_HUTS; i++) {
+    const WcHut *hut = &t->huts[i];
+    if (!hut->active) continue;
+    if (x >= hut->x - h && x <= hut->x + h && z >= hut->z - h && z <= hut->z + h && y >= hut->y - 5 && y <= hut->y + 3) return true;
+  }
+  return false;
+}
+
+// burns what can burn round the strike and scorches the grass under it
+hz_internal void wc_lightning_burn(WcGame *g, WcRayHit hit) {
+  WcWorld *w = &g->world;
+  for (i32 dz = -2; dz <= 2; dz++)
+    for (i32 dx = -2; dx <= 2; dx++) {
+      if (dx * dx + dz * dz > 5) continue;
+      i32 x = hit.x + dx, z = hit.z + dz;
+      for (i32 y = hit.y - 3; y <= hit.y + 4; y++) {
+        u8 b = wc_world_block(w, x, y, z);
+        if (!wc_burns(b) || wc_in_hut(&g->tribe, x, y, z)) continue;
+        wc_world_set_block(w, x, y, z, B_AIR, true);
+        wc_entities_spawn_break(&g->ents, b, x, y, z);
+      }
+      if (dx * dx + dz * dz > 2) continue;
+      i32 ty = wc_column_top(w, x, z, hit.y);
+      if (ty < 1) continue;
+      u8 top = wc_world_block(w, x, ty, z);
+      if (top == B_GRASS || top == B_PODZOL || top == B_MOSS_BLOCK) wc_world_set_block(w, x, ty, z, B_COARSE_DIRT, true);
+    }
+}
+
 // a bolt at the target: hurts the guards close to it, and the totem if it is near
 hz_internal u32 wc_lightning(WcGame *g, WcRayHit hit) {
   WcTribe *t = &g->tribe;
@@ -611,6 +655,7 @@ hz_internal u32 wc_lightning(WcGame *g, WcRayHit hit) {
     f64 dx = cx - t->totem.x, dz = cz - t->totem.z;
     if (dx * dx + dz * dz < 3.5 * 3.5) wc_camp_hit(g, 12);
   }
+  wc_lightning_burn(g, hit);
   t->bolt_pos = (WcV3d){cx, cy, cz};
   t->bolt_t = 0.35f;
   wc_audio_thunder(&g->audio, 0, 1.0f);
