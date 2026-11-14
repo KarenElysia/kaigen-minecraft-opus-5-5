@@ -187,7 +187,9 @@ void wc_game_apply_save(WcGame *g, WcSaveData *sd) {
     Array(WcSaveFollower) fl = blob_array_get(WcSaveFollower, &sd->followers);
     for (u32 i = 0; i < fl.len && tr->count < WC_MAX_FOLLOWERS; i++)
       tr->f[tr->count++] = (WcFollower){.pos = {fl.items[i].x, fl.items[i].y, fl.items[i].z}, .hut = -1,
-                                       .think_t = 1, .hp = tr->def.follower_hp};
+                                       .think_t = 1, .kind = fl.items[i].kind ? WC_KIND_WARRIOR : WC_KIND_WORKER};
+    for (u32 i = 0; i < tr->count; i++) tr->f[i].hp = tr->f[i].kind == WC_KIND_WARRIOR ? tr->def.warrior_hp : tr->def.follower_hp;
+    tr->spawned = tr->count;
   }
   if (sd->huts.size) {
     Array(WcSaveHut) hl = blob_array_get(WcSaveHut, &sd->huts);
@@ -1164,14 +1166,45 @@ hz_internal void wc_cmd_guards(const HzCommandCtx *ctx, void *user) {
   }
 }
 
-// wc_mob_at:x=<x> z=<z>: an enemy on the ground at x, z (a test tool)
+// wc_mob_at:x=<x> z=<z> kind=<0 Gloom, 1 Spitter, 2 Brute>: an enemy on the ground at x, z (a test tool)
 hz_internal void wc_cmd_mob_at(const HzCommandCtx *ctx, void *user) {
   WcGame *g = user;
   f32 x = 0, z = 0;
   wc_arg_f32(ctx->args, "x", &x);
   wc_arg_f32(ctx->args, "z", &z);
   i32 gy = wc_ground_y(&g->world, wc_floor_i(x), wc_floor_i(z), (i32)g->player.pos.y);
-  if (gy >= 0) wc_mobs_spawn_at(&g->mobs, (WcV3d){wc_floor_i(x) + 0.5, gy + 0.001, wc_floor_i(z) + 0.5});
+  f32 kind = 0;
+  wc_arg_f32(ctx->args, "kind", &kind);
+  if (gy >= 0) wc_mobs_spawn_kind(&g->mobs, (WcV3d){wc_floor_i(x) + 0.5, gy + 0.001, wc_floor_i(z) + 0.5}, (WcMobKind)(u32)kind, false);
+}
+
+// wc_follower_at:x=<x> z=<z>: moves the first follower to x, z and logs its climate state (a test tool)
+hz_internal void wc_cmd_follower_at(const HzCommandCtx *ctx, void *user) {
+  WcGame *g = user;
+  WcTribe *t = &g->tribe;
+  if (t->count == 0) return;
+  f32 x = 0, z = 0;
+  if (wc_arg_f32(ctx->args, "x", &x) && wc_arg_f32(ctx->args, "z", &z)) {
+    i32 gy = wc_ground_y(&g->world, wc_floor_i(x), wc_floor_i(z), (i32)g->player.pos.y);
+    if (gy >= 0) t->f[0].pos = (WcV3d){wc_floor_i(x) + 0.5, gy + 0.001, wc_floor_i(z) + 0.5};
+    t->f[0].path.len = 0;
+    t->f[0].path.at = 0;
+  }
+  const WcFollower *f = &t->f[0];
+  u8 biome = wc_sample_column(&g->world.terrain, wc_floor_i(f->pos.x), wc_floor_i(f->pos.z)).biome;
+  log_info("follower: at % % biome % hp % lost % parched % cold %", fmt_f32(f->pos.x), fmt_f32(f->pos.z),
+           fmt_cstr(wc_biome_name[biome]), fmt_f32(f->hp), fmt_f32(f->thirst_lost), fmt_u32(f->parched),
+           fmt_u32(f->cold));
+}
+
+// wc_biome_map: logs the biome every 16 blocks over the island (a test tool)
+hz_internal void wc_cmd_biome_map(const HzCommandCtx *ctx, void *user) {
+  WcGame *g = user;
+  (void)ctx;
+  for (i32 z = -48; z <= 48; z += 16)
+    for (i32 x = -48; x <= 48; x += 16)
+      log_info("biome % % %", fmt_i32(x), fmt_i32(z),
+               fmt_cstr(wc_biome_name[wc_sample_column(&g->world.terrain, x, z).biome]));
 }
 
 // wc_lightfear:<level>: the block light at which enemies refuse to step; 99 turns it off (a test tool)
@@ -1330,6 +1363,8 @@ HZ_APP_API void app_init(AppMemory *memory) {
   hz_command_register("wc_mana", wc_cmd_mana, g);
   hz_command_register("wc_lightfear", wc_cmd_lightfear, g);
   hz_command_register("wc_mob_at", wc_cmd_mob_at, g);
+  hz_command_register("wc_follower_at", wc_cmd_follower_at, g);
+  hz_command_register("wc_biome_map", wc_cmd_biome_map, g);
   hz_command_register("wc_totem", wc_cmd_totem, g);
   hz_command_register("wc_unlock", wc_cmd_unlock, g);
   hz_command_register("wc_temple", wc_cmd_temple, g);

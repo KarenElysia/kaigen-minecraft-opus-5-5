@@ -23,7 +23,10 @@ hz_internal void wc_tribe_defaults(WcTribe *t) {
                         .mana_base_max = 50, .mana_per_hut = 10, .mana_per_follower = 0.04f, .mana_pray_mult = 2,
                         .mana_regen = 0.2f, .site_min = 8, .site_max = 24, .follower_hp = 6, .flee_radius = 7,
                         .camp_hp = 60, .camp_spawn_period = 30, .camp_guard_radius = 10, .totem_hit = 6,
-                        .camp_cap_start = 4, .camp_cap_max = 12, .camp_raid_min = 4};
+                        .camp_cap_start = 4, .camp_cap_max = 12, .camp_raid_min = 4,
+                        .thirst_rate = 0.1f, .thirst_floor = 3, .water_radius = 5, .cold_slow = 0.7f, .warm_light = 8,
+                        .warrior_every = 3, .warrior_hp = 12, .warrior_damage = 3, .warrior_cooldown = 0.8f,
+                        .warrior_sight = 14};
   t->power_count = 6;
   const char *names[6] = {"Raise Land", "Lower Land", "Lightning", "Light", "Flood", "Dawn"};
   const WcPowerDef defs[6] = {{.cost = 8, .range = 30, .cooldown = 0.3f}, {.cost = 8, .range = 30, .cooldown = 0.3f},
@@ -51,6 +54,7 @@ void wc_tribe_reset(WcGame *g) {
   memzero_struct(&t->f);
   memzero_struct(&t->huts);
   t->count = 0;
+  t->spawned = 0;
   t->founded = false;
   t->mana = t->def.mana_start;
   t->mana_max = t->def.mana_base_max;
@@ -124,6 +128,16 @@ hz_internal u32 wc_altar_block(u32 i, WcAltarBlock *out) {
 }
 
 // raises the altar and the first followers once the pad's chunks are lit; true when it stands
+hz_internal f32 wc_fol_max_hp(const WcTribe *t, WcFollowerKind kind) {
+  return kind == WC_KIND_WARRIOR ? t->def.warrior_hp : t->def.follower_hp;
+}
+
+// every Nth follower to appear is a warrior
+hz_internal WcFollower wc_fol_make(WcTribe *t, WcV3d at, f32 think_t) {
+  WcFollowerKind kind = t->def.warrior_every && ++t->spawned % t->def.warrior_every == 0 ? WC_KIND_WARRIOR : WC_KIND_WORKER;
+  return (WcFollower){.pos = at, .hut = -1, .think_t = think_t, .kind = kind, .hp = wc_fol_max_hp(t, kind)};
+}
+
 hz_internal b32 wc_found_sanctuary(WcGame *g) {
   WcTribe *t = &g->tribe;
   WcWorld *w = &g->world;
@@ -141,9 +155,8 @@ hz_internal b32 wc_found_sanctuary(WcGame *g) {
   t->sanctuary = (WcV3d){sx + 0.5, gy, sz + 0.5};
   for (u32 i = 0; !t->restored && i < t->def.start_followers && t->count < WC_MAX_FOLLOWERS; i++) {
     f32 ang = (f32)i / (f32)t->def.start_followers * PI * 2 + 0.5f;
-    WcFollower *f = &t->f[t->count++];
-    *f = (WcFollower){.pos = {t->sanctuary.x + m_cosf(ang) * 3, gy, t->sanctuary.z + m_sinf(ang) * 3}, .hut = -1,
-                      .think_t = 0.5f + (f32)i * 0.3f, .hp = t->def.follower_hp};
+    t->f[t->count++] = wc_fol_make(t, (WcV3d){t->sanctuary.x + m_cosf(ang) * 3, gy, t->sanctuary.z + m_sinf(ang) * 3},
+                                   0.5f + (f32)i * 0.3f);
   }
   t->founded = true;
   return true;
@@ -241,6 +254,44 @@ hz_internal b32 wc_fol_request_path(WcGame *g, WcFollower *f, i32 gx, i32 gz) {
 }
 
 // walks the path at the follower's speed; y follows the ground under it
+// water within radius of the follower's feet
+hz_internal b32 wc_water_near(const WcWorld *w, WcV3d p, i32 radius) {
+  i32 px = wc_floor_i(p.x), py = wc_floor_i(p.y), pz = wc_floor_i(p.z);
+  for (i32 dz = -radius; dz <= radius; dz++)
+    for (i32 dx = -radius; dx <= radius; dx++) {
+      if (dx * dx + dz * dz > radius * radius) continue;
+      for (i32 dy = -3; dy <= 1; dy++)
+        if (wc_world_block(w, px + dx, py + dy, pz + dz) == B_WATER) return true;
+    }
+  return false;
+}
+
+// the land decides a follower's health: deserts parch (water or a rest elsewhere cures it), snow slows (light warms)
+hz_internal void wc_fol_climate(WcGame *g, WcFollower *f, f32 dt) {
+  const WcTribeDef *d = &g->tribe.def;
+  f->climate_t -= dt;
+  if (f->climate_t <= 0) {
+    f->climate_t = 0.5f;
+    u8 biome = wc_sample_column(&g->world.terrain, wc_floor_i(f->pos.x), wc_floor_i(f->pos.z)).biome;
+    b32 desert = biome == WC_BIOME_DESERT || biome == WC_BIOME_BADLANDS;
+    b32 snow = biome == WC_BIOME_SNOWY_PLAINS || biome == WC_BIOME_SNOWY_TAIGA || biome == WC_BIOME_SNOWY_BEACH ||
+               biome == WC_BIOME_SNOWY_PEAKS || biome == WC_BIOME_FROZEN_OCEAN || biome == WC_BIOME_FROZEN_RIVER;
+    f->parched = desert && !wc_water_near(&g->world, f->pos, (i32)d->water_radius);
+    u8 light = wc_world_light(&g->world, wc_floor_i(f->pos.x), wc_floor_i(f->pos.y + 0.5), wc_floor_i(f->pos.z));
+    f->cold = snow && (light & 0x0f) < (u8)d->warm_light;
+  }
+  if (f->parched) {
+    f32 room = f->hp - d->thirst_floor;
+    f32 take = m_minf(d->thirst_rate * dt, room > 0 ? room : 0);
+    f->hp -= take;
+    f->thirst_lost += take;
+  } else if (f->thirst_lost > 0) {
+    f32 give = m_minf(d->thirst_rate * dt, f->thirst_lost);
+    f->hp += give;
+    f->thirst_lost -= give;
+  }
+}
+
 hz_internal void wc_fol_walk(WcGame *g, WcFollower *f, f32 dt, f32 pace) {
   WcTribe *t = &g->tribe;
   WcWorld *w = &g->world;
@@ -248,7 +299,7 @@ hz_internal void wc_fol_walk(WcGame *g, WcFollower *f, f32 dt, f32 pace) {
     f64 tx = f->path.x[f->path.at] + 0.5, tz = f->path.z[f->path.at] + 0.5;
     f64 dx = tx - f->pos.x, dz = tz - f->pos.z;
     f32 dist = (f32)m_sqrt(dx * dx + dz * dz);
-    f32 step = t->def.follower_speed * pace * dt;
+    f32 step = t->def.follower_speed * pace * (f->cold ? t->def.cold_slow : 1.0f) * dt;
     if (dist <= step) {
       f->pos.x = tx;
       f->pos.z = tz;
@@ -280,7 +331,7 @@ hz_internal void wc_fol_idle(WcGame *g, WcFollower *f, u32 *paths_left) {
 hz_internal void wc_fol_spawn(WcGame *g, WcV3d at) {
   WcTribe *t = &g->tribe;
   if (t->count >= t->def.max_followers) return;
-  t->f[t->count++] = (WcFollower){.pos = at, .hut = -1, .think_t = 1, .hp = t->def.follower_hp};
+  t->f[t->count++] = wc_fol_make(t, at, 1);
 }
 
 hz_internal b32 wc_hut_has_builder(const WcTribe *t, u32 hut) {
@@ -317,6 +368,57 @@ hz_internal void wc_refuge(const WcTribe *t, const WcFollower *f, i32 *gx, i32 *
   }
 }
 
+#define WC_WARRIOR_REACH 1.6f
+#define WC_WARRIOR_LEASH 32.0
+
+// a warrior goes for the nearest enemy near the village and strikes it once in reach
+hz_internal void wc_warrior_update(WcGame *g, WcFollower *f, f32 dt, u32 *paths_left) {
+  WcTribe *t = &g->tribe;
+  WcMobs *m = &g->mobs;
+  f->attack_t -= dt;
+  i32 best = -1;
+  f32 best_d = t->def.warrior_sight;
+  for (u32 i = 0; i < m->count; i++) {
+    const WcMob *mob = &m->items[i];
+    f64 dx = mob->pos.x - f->pos.x, dz = mob->pos.z - f->pos.z, sx = mob->pos.x - t->sanctuary.x, sz = mob->pos.z - t->sanctuary.z;
+    f32 d = (f32)m_sqrt(dx * dx + dz * dz);
+    if (d < best_d && m_abs(mob->pos.y - f->pos.y) < 3 && sx * sx + sz * sz < WC_WARRIOR_LEASH * WC_WARRIOR_LEASH) {
+      best_d = d;
+      best = (i32)i;
+    }
+  }
+  if (best < 0) {
+    if (f->state == WC_FOL_FIGHT) {
+      f->state = WC_FOL_IDLE;
+      f->think_t = 1;
+    }
+    return;
+  }
+  f->state = WC_FOL_FIGHT;
+  WcMob mob = m->items[best];
+  f64 dx = mob.pos.x - f->pos.x, dz = mob.pos.z - f->pos.z;
+  if (best_d < WC_WARRIOR_REACH) {
+    f->path.len = 0;
+    f->path.at = 0;
+    f->yaw = m_atan2f((f32)-dx, (f32)-dz);
+    if (f->attack_t > 0) return;
+    f->attack_t = t->def.warrior_cooldown;
+    f->swing = 1;
+    f32 inv = 1.0f / m_maxf(best_d, 0.01f);
+    if (wc_mobs_hit(m, (u32)best, t->def.warrior_damage, (v3){(f32)dx * inv * 3, 0, (f32)dz * inv * 3})) {
+      wc_entities_spawn_break(&g->ents, B_BLACK_WOOL, wc_floor_i(mob.pos.x), wc_floor_i(mob.pos.y + 1), wc_floor_i(mob.pos.z));
+      log_info("tribe: a warrior struck down an enemy, % left", fmt_u32(m->count));
+    }
+    return;
+  }
+  if (f->think_t <= 0 && *paths_left > 0) {
+    (*paths_left)--;
+    wc_fol_request_path(g, f, wc_floor_i(mob.pos.x), wc_floor_i(mob.pos.z));
+    f->think_t = 0.7f;
+  }
+  wc_fol_walk(g, f, dt, 1.4f);
+}
+
 void wc_tribe_update(WcGame *g, f32 dt_real) {
   WcTribe *t = &g->tribe;
   wc_tribe_load(g);
@@ -340,10 +442,20 @@ void wc_tribe_update(WcGame *g, f32 dt_real) {
   }
   // mana: the tribe's worship; followers near the sanctuary pray twice as hard
   f32 income = t->def.mana_regen;
+  u32 praying = 0;
   for (u32 i = 0; i < t->count; i++) {
     f64 dx = t->f[i].pos.x - t->sanctuary.x, dz = t->f[i].pos.z - t->sanctuary.z;
-    b32 prays = dx * dx + dz * dz < WC_PRAY_RADIUS * WC_PRAY_RADIUS;
+    b32 prays = dx * dx + dz * dz < WC_PRAY_RADIUS * WC_PRAY_RADIUS && !t->f[i].parched;
     income += t->def.mana_per_follower * (prays ? t->def.mana_pray_mult : 1.0f);
+    praying += prays;
+  }
+  // the chant is heard from 30 blocks and swells with the number who pray
+  t->pray_t -= dt_real;
+  if (t->pray_t <= 0 && praying > 0) {
+    t->pray_t = 4;
+    f64 dx = g->player.pos.x - t->sanctuary.x, dz = g->player.pos.z - t->sanctuary.z;
+    f32 dist = (f32)m_sqrt(dx * dx + dz * dz);
+    if (dist < 30) wc_audio_pray(&g->audio, (0.35f + 0.1f * (f32)m_minf((f32)praying, 4)) * (1 - dist / 30));
   }
   // after the camp has fallen nothing grows: the cap stays where it was
   if (!t->victory) t->mana_max = t->def.mana_base_max + t->def.mana_per_hut * (f32)done;
@@ -366,7 +478,7 @@ void wc_tribe_update(WcGame *g, f32 dt_real) {
       i32 who = -1;
       f32 best = 1e30f;
       for (u32 i = 0; i < t->count; i++) {
-        if (t->f[i].state != WC_FOL_IDLE) continue;
+        if (t->f[i].state != WC_FOL_IDLE || t->f[i].kind != WC_KIND_WORKER) continue;
         f64 dx = t->f[i].pos.x - hut->x, dz = t->f[i].pos.z - hut->z;
         if ((f32)(dx * dx + dz * dz) < best) {
           best = (f32)(dx * dx + dz * dz);
@@ -384,7 +496,7 @@ void wc_tribe_update(WcGame *g, f32 dt_real) {
       i32 builder = -1;
       f32 best = 1e30f;
       for (u32 i = 0; i < t->count; i++) {
-        if (t->f[i].state != WC_FOL_IDLE) continue;
+        if (t->f[i].state != WC_FOL_IDLE || t->f[i].kind != WC_KIND_WORKER) continue;
         f64 dx = t->f[i].pos.x - t->sanctuary.x, dz = t->f[i].pos.z - t->sanctuary.z;
         f32 d = (f32)(dx * dx + dz * dz);
         if (d < best) {
@@ -414,10 +526,15 @@ void wc_tribe_update(WcGame *g, f32 dt_real) {
     WcFollower *f = &t->f[i];
     f->think_t -= dt;
     f->swing = m_maxf(0, f->swing - dt * 3);
+    wc_fol_climate(g, f, dt);
     if (!wc_world_is_ready(w, f->pos.x, f->pos.z)) continue;
     // an enemy close by sends a follower running for the huts; the work it was doing waits for someone else
+    if (f->kind == WC_KIND_WARRIOR) {
+      wc_warrior_update(g, f, dt, &paths_left);
+      if (f->state == WC_FOL_FIGHT) continue;
+    }
     f32 threat = wc_threat_dist(&g->mobs, f);
-    if (threat < t->def.flee_radius && f->state != WC_FOL_FLEE) {
+    if (f->kind == WC_KIND_WORKER && threat < t->def.flee_radius && f->state != WC_FOL_FLEE) {
       f->state = WC_FOL_FLEE;
       f->hut = -1;
       f->path.len = 0;
@@ -445,6 +562,7 @@ void wc_tribe_update(WcGame *g, f32 dt_real) {
       }
       break;
     }
+    case WC_FOL_FIGHT: break; // handled above
     case WC_FOL_FLEE: {
       wc_fol_walk(g, f, dt, 1.5f);
       if (wc_fol_arrived(f) && paths_left > 0) {
@@ -724,6 +842,7 @@ b32 wc_power_cast(WcGame *g) {
   default: changed = wc_dawn(g); break;
   }
   if (changed == 0) return false;
+  wc_audio_power(&g->audio, sel);
   if (!free_cast) t->mana -= p->cost;
   t->power_cd[sel] = p->cooldown;
   t->cast_flash = 0.25f;

@@ -217,12 +217,14 @@ hz_internal void wc_build_followers(WcEntities *e, const WcWorld *w, WcV3d cam) 
     v3 white = {1, 1, 1};
     wc_ebox(e, base, f->yaw, (v3){-0.08f, 0.2f, sw}, (v3){0.14f, 0.4f, 0.14f}, B_BLUE_WOOL, sky, blk, white);
     wc_ebox(e, base, f->yaw, (v3){0.08f, 0.2f, -sw}, (v3){0.14f, 0.4f, 0.14f}, B_BLUE_WOOL, sky, blk, white);
-    wc_ebox(e, base, f->yaw, (v3){0, 0.62f, 0}, (v3){0.32f, 0.44f, 0.2f}, B_WHITE_WOOL, sky, blk, white);
+    b32 war = f->kind == WC_KIND_WARRIOR;
+    wc_ebox(e, base, f->yaw, (v3){0, 0.62f, 0}, (v3){0.32f, 0.44f, 0.2f}, war ? B_BLUE_WOOL : B_WHITE_WOOL, sky, blk, white);
     f32 raise = f->swing > 0 ? -0.9f * m_absf(m_sinf(e->time * 10.0f)) : 0.0f;
     wc_ebox(e, base, f->yaw, (v3){-0.22f, 0.62f, raise * 0.25f}, (v3){0.1f, 0.4f, 0.1f}, B_ORANGE_WOOL, sky, blk, white);
     wc_ebox(e, base, f->yaw, (v3){0.22f, 0.62f, -raise * 0.25f}, (v3){0.1f, 0.4f, 0.1f}, B_ORANGE_WOOL, sky, blk, white);
     wc_ebox(e, base, f->yaw, (v3){0, 1.0f, 0}, (v3){0.3f, 0.3f, 0.3f}, B_ORANGE_WOOL, sky, blk, white);
-    wc_ebox(e, base, f->yaw, (v3){0, 1.13f, 0.02f}, (v3){0.32f, 0.1f, 0.32f}, B_BLACK_WOOL, sky, blk, white);
+    wc_ebox(e, base, f->yaw, (v3){0, 1.13f, 0.02f}, (v3){0.32f, 0.1f, 0.32f}, war ? B_IRON_BLOCK : B_BLACK_WOOL, sky, blk, white);
+    if (war) wc_ebox(e, base, f->yaw, (v3){0.22f, 0.88f, -raise * 0.25f - 0.12f}, (v3){0.06f, 0.06f, 0.55f}, B_IRON_BLOCK, sky, blk, white);
   }
 }
 
@@ -262,26 +264,46 @@ hz_internal void wc_build_drops(WcEntities *e, const WcWorld *w, WcV3d cam) {
   }
 }
 
-// the Gloom: a dark humanoid with glowing eyes; limbs swing with the walk distance
+// a box of a mob model: the offsets and sizes grow with the kind's scale
+hz_internal void wc_mbox(WcEntities *e, v3 base, f32 yaw, f32 s, v3 c, v3 sz, u8 block, f32 sky, f32 blk, v3 tint) {
+  wc_ebox(e, base, yaw, (v3){c.x * s, c.y * s, c.z * s}, (v3){sz.x * s, sz.y * s, sz.z * s}, block, sky, blk, tint);
+}
+
+// the enemies: a dark humanoid with glowing eyes (the Gloom), a small violet Spitter with a glowing orb, a large red
+// Brute with broad shoulders; limbs swing with the walk distance. Spits are small glowing cubes
 hz_internal void wc_build_mobs(WcEntities *e, const WcWorld *w, WcV3d cam) {
   for (u32 i = 0; i < e->mobs->count; i++) {
     const WcMob *m = &e->mobs->items[i];
+    f32 s = e->mobs->kinds[m->kind].scale;
     f32 sky, blk;
     wc_light_at(w, (WcV3d){m->pos.x, m->pos.y + 1, m->pos.z}, &sky, &blk);
     v3 base = {(f32)(m->pos.x - cam.x), (f32)(m->pos.y - cam.y), (f32)(m->pos.z - cam.z)};
     b32 hurt = m->hurt_t > 0;
-    v3 dark = hurt ? (v3){1.0f, 0.3f, 0.3f} : (v3){0.55f, 0.6f, 0.75f};
-    v3 skin = hurt ? (v3){1.0f, 0.3f, 0.3f} : (v3){0.7f, 0.85f, 0.7f};
+    b32 spitter = m->kind == WC_MOB_SPITTER, brute = m->kind == WC_MOB_BRUTE;
+    v3 dark = spitter ? (v3){0.75f, 0.5f, 1.0f} : brute ? (v3){0.95f, 0.55f, 0.5f} : (v3){0.55f, 0.6f, 0.75f};
+    v3 skin = spitter ? (v3){0.8f, 0.6f, 1.0f} : brute ? (v3){1.0f, 0.65f, 0.55f} : (v3){0.7f, 0.85f, 0.7f};
+    if (hurt) dark = skin = (v3){1.0f, 0.3f, 0.3f};
     f32 sw = m_sinf(m->walk * 4.0f) * 0.25f;
-    wc_ebox(e, base, m->yaw, (v3){-0.14f, 0.35f + sw * 0.2f, sw}, (v3){0.25f, 0.7f, 0.25f}, B_BLACK_WOOL, sky, blk, dark);
-    wc_ebox(e, base, m->yaw, (v3){0.14f, 0.35f - sw * 0.2f, -sw}, (v3){0.25f, 0.7f, 0.25f}, B_BLACK_WOOL, sky, blk, dark);
-    wc_ebox(e, base, m->yaw, (v3){0, 1.05f, 0}, (v3){0.6f, 0.7f, 0.32f}, B_BLACK_WOOL, sky, blk, dark);
-    wc_ebox(e, base, m->yaw, (v3){-0.4f, 1.28f, -0.32f}, (v3){0.2f, 0.2f, 0.7f}, B_MOSS_BLOCK, sky, blk, skin);
-    wc_ebox(e, base, m->yaw, (v3){0.4f, 1.28f, -0.32f}, (v3){0.2f, 0.2f, 0.7f}, B_MOSS_BLOCK, sky, blk, skin);
-    wc_ebox(e, base, m->yaw, (v3){0, 1.6f, 0}, (v3){0.45f, 0.4f, 0.45f}, B_MOSS_BLOCK, sky, blk, skin);
-    v3 eye = {1.0f, 0.15f, 0.1f};
-    wc_ebox(e, base, m->yaw, (v3){-0.11f, 1.63f, -0.23f}, (v3){0.1f, 0.06f, 0.04f}, B_GLOWSTONE, 0, 0, eye);
-    wc_ebox(e, base, m->yaw, (v3){0.11f, 1.63f, -0.23f}, (v3){0.1f, 0.06f, 0.04f}, B_GLOWSTONE, 0, 0, eye);
+    wc_mbox(e, base, m->yaw, s, (v3){-0.14f, 0.35f + sw * 0.2f, sw}, (v3){0.25f, 0.7f, 0.25f}, B_BLACK_WOOL, sky, blk, dark);
+    wc_mbox(e, base, m->yaw, s, (v3){0.14f, 0.35f - sw * 0.2f, -sw}, (v3){0.25f, 0.7f, 0.25f}, B_BLACK_WOOL, sky, blk, dark);
+    wc_mbox(e, base, m->yaw, s, (v3){0, 1.05f, 0}, (v3){brute ? 0.8f : 0.6f, 0.7f, 0.32f}, B_BLACK_WOOL, sky, blk, dark);
+    f32 arm = brute ? 0.52f : 0.4f;
+    wc_mbox(e, base, m->yaw, s, (v3){-arm, 1.28f, -0.32f}, (v3){0.2f, 0.2f, 0.7f}, B_MOSS_BLOCK, sky, blk, skin);
+    wc_mbox(e, base, m->yaw, s, (v3){arm, 1.28f, -0.32f}, (v3){0.2f, 0.2f, 0.7f}, B_MOSS_BLOCK, sky, blk, skin);
+    wc_mbox(e, base, m->yaw, s, (v3){0, 1.6f, 0}, (v3){0.45f, 0.4f, 0.45f}, B_MOSS_BLOCK, sky, blk, skin);
+    v3 eye = spitter ? (v3){0.4f, 1.0f, 0.4f} : (v3){1.0f, 0.15f, 0.1f};
+    wc_mbox(e, base, m->yaw, s, (v3){-0.11f, 1.63f, -0.23f}, (v3){0.1f, 0.06f, 0.04f}, B_GLOWSTONE, 0, 0, eye);
+    wc_mbox(e, base, m->yaw, s, (v3){0.11f, 1.63f, -0.23f}, (v3){0.1f, 0.06f, 0.04f}, B_GLOWSTONE, 0, 0, eye);
+    // the orb a spitter charges grows during the windup
+    if (spitter && m->windup_t > 0) {
+      f32 r = 0.12f + 0.2f * (1 - m->windup_t / 0.7f);
+      wc_mbox(e, base, m->yaw, s, (v3){0, 1.28f, -0.85f}, (v3){r, r, r}, B_GLOWSTONE, 0, 0, eye);
+    }
+  }
+  for (u32 i = 0; i < e->mobs->spit_count; i++) {
+    const WcSpit *sp = &e->mobs->spits[i];
+    v3 base = {(f32)(sp->pos.x - cam.x), (f32)(sp->pos.y - cam.y), (f32)(sp->pos.z - cam.z)};
+    wc_ebox(e, base, e->time * 6.0f, (v3){0, 0, 0}, (v3){0.24f, 0.24f, 0.24f}, B_GLOWSTONE, 0, 0, (v3){0.4f, 1.0f, 0.4f});
   }
 }
 

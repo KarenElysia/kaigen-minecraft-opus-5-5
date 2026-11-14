@@ -26,3 +26,13 @@ defs 1
   camp_cap_start 4
   camp_cap_max 12
   camp_raid_min 4
+  thirst_rate 0.1
+  thirst_floor 3.0
+  water_radius 5.0
+  cold_slow 0.7
+  warm_light 8.0
+  warrior_every 3
+  warrior_hp 12.0
+  warrior_damage 3.0
+  warrior_cooldown 0.8
+  warrior_sight 14.0

@@ -98,7 +98,30 @@ hz_internal void wc_camp_spawn_guard(WcGame *g) {
   i32 x = wc_floor_i(t->totem.x + m_cosf(a) * r), z = wc_floor_i(t->totem.z + m_sinf(a) * r);
   i32 gy = wc_ground_y(&g->world, x, z, (i32)t->totem.y);
   if (gy < 0) return;
-  wc_mobs_spawn_camp(&g->mobs, (WcV3d){x + 0.5, gy + 0.001, z + 0.5});
+  wc_mobs_spawn_kind(&g->mobs, (WcV3d){x + 0.5, gy + 0.001, z + 0.5}, wc_mobs_pick_kind(&g->mobs), true);
+}
+
+// the totem's drum within 40 blocks (faster on a raid) and the groan of the nearest guard within 20
+hz_internal void wc_camp_sounds(WcGame *g, f32 dt_real, b32 raid) {
+  WcTribe *t = &g->tribe;
+  WcV3d p = g->player.pos;
+  f64 dx = p.x - t->totem.x, dz = p.z - t->totem.z;
+  f32 dist = (f32)m_sqrt(dx * dx + dz * dz);
+  t->drum_t -= dt_real;
+  if (t->drum_t <= 0 && dist < 40) {
+    t->drum_t = raid ? 0.9f : 2.0f;
+    wc_audio_drum(&g->audio, 0.9f * (1 - dist / 40), raid ? 1.15f : 1.0f);
+  }
+  t->groan_t -= dt_real;
+  if (t->groan_t > 0) return;
+  f32 best = 20;
+  for (u32 i = 0; i < g->mobs.count; i++) {
+    f64 mx = g->mobs.items[i].pos.x - p.x, mz = g->mobs.items[i].pos.z - p.z;
+    f32 d = (f32)m_sqrt(mx * mx + mz * mz);
+    if (d < best) best = d;
+  }
+  t->groan_t = 3.0f + 3.0f * random_f32(&g->audio.rng);
+  if (best < 20) wc_audio_groan(&g->audio, 0.8f * (1 - best / 20), 1.0f);
 }
 
 void wc_camp_update(WcGame *g, f32 dt_real) {
@@ -150,4 +173,5 @@ void wc_camp_update(WcGame *g, f32 dt_real) {
     }
   }
   m->raid_active = raid;
+  wc_camp_sounds(g, dt_real, raid);
 }

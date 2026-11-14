@@ -224,9 +224,25 @@ typedef struct {
   b32 placed;
 } WcTemple;
 
+typedef enum {
+  WC_MOB_GLOOM,   // the common melee enemy
+  WC_MOB_SPITTER, // keeps its distance and spits at a target
+  WC_MOB_BRUTE,   // large, slow, tough and hits hard
+  WC_MOB_KINDS,
+} WcMobKind;
+
+#define WC_MAX_SPITS 16
+
 typedef struct {
   WcV3d pos;
   v3 vel;
+  f32 damage, life;
+} WcSpit;
+
+typedef struct {
+  WcV3d pos;
+  v3 vel;
+  WcMobKind kind;
   f32 yaw, health, hurt_t, attack_cd, walk, windup_t, wander_t, repath_t;
   v3 wander_dir;
   b32 on_ground, wander_idle;
@@ -239,7 +255,10 @@ typedef struct {
   u32 count;
   f32 spawn_t;
   Random rng;
-  WcMobDef def;                         // the loaded tuning
+  WcMobDef def;                         // the Gloom's tuning, also the shared spawn and light numbers
+  WcMobDef kinds[WC_MOB_KINDS];         // per kind; kinds[0] is def
+  WcSpit spits[WC_MAX_SPITS];
+  u32 spit_count;
   f32 damage_scale, health_scale, speed_scale; // difficulty
   u32 max_count;
   u32 natural_cap;   // night spawns round the player (0 on the island until the camp falls)
@@ -257,6 +276,9 @@ void wc_mobs_clear(WcMobs *m);
 void wc_mobdef_defaults(WcMobDef *d);
 b32 wc_mobs_spawn_at(WcMobs *m, WcV3d pos);
 b32 wc_mobs_spawn_camp(WcMobs *m, WcV3d pos);
+b32 wc_mobs_spawn_kind(WcMobs *m, WcV3d pos, WcMobKind kind, b32 camp);
+// a kind drawn by the spawn weights
+WcMobKind wc_mobs_pick_kind(WcMobs *m);
 u32 wc_mobs_camp_count(const WcMobs *m);
 // night spawns, chase and melee; daylight burns them. damage and knock accumulate what hit the player
 void wc_mobs_update(WcMobs *m, f32 dt, const WcWorld *w, WcV3d player, b32 night, f32 *damage, v3 *knock, WcTribe *tribe);
@@ -307,13 +329,23 @@ typedef enum {
   WC_FOL_GO_SITE,
   WC_FOL_BUILD,
   WC_FOL_FLEE,
+  WC_FOL_FIGHT, // a warrior closing on or striking an enemy
 } WcFollowerState;
+
+typedef enum {
+  WC_KIND_WORKER, // builds huts, runs from enemies
+  WC_KIND_WARRIOR, // hunts enemies near the village, builds nothing
+} WcFollowerKind;
 
 typedef struct {
   WcV3d pos;
   f32 yaw, walk, think_t, step_t, swing, hp, safe_t;
   WcFollowerState state;
+  WcFollowerKind kind;
+  f32 attack_t; // seconds until the next blow
   i32 hut; // the hut it is going to or building, -1 for none
+  f32 climate_t, thirst_lost; // next climate check; hp the desert has taken, given back in safe country
+  b32 parched, cold;       // dry (cannot pray) / slowed by the snow
   WcPath path;
 } WcFollower;
 
@@ -327,6 +359,7 @@ typedef struct {
 struct WcTribe {
   WcFollower f[WC_MAX_FOLLOWERS];
   u32 count;
+  u32 spawned; // followers that have appeared, so every Nth is a warrior
   WcHut huts[WC_MAX_HUTS];
   WcV3d sanctuary;
   b32 founded;
@@ -348,6 +381,7 @@ struct WcTribe {
   f32 camp_hp, camp_spawn_t;
   u32 camp_nights;
   b32 night_prev, victory, raided;
+  f32 pray_t, drum_t, groan_t; // timers of the ambient sounds
   f32 defeat_t;
   f32 bolt_t;       // a lightning bolt on screen
   WcV3d bolt_pos;
@@ -443,6 +477,8 @@ typedef struct {
   HzHandleT(AudioSource) *step;  // per material
   HzHandleT(AudioSource) *hit;   // per material: one tap while mining
   HzHandleT(AudioSource) splash;
+  HzHandleT(AudioSource) pray, drum, groan;
+  HzHandleT(AudioSource) power[WC_MAX_POWERS]; // by WcPowerId; lightning has its own thunder
   HzHandleT(AudioSource) rain;
   HzHandleT(AudioSource) *thunder; // WC_THUNDER_VARIANTS
   HzHandleT(AudioVoice) rain_voice;
@@ -461,6 +497,10 @@ void wc_audio_place(WcAudio *a, u8 id);
 void wc_audio_step(WcAudio *a, u8 id);
 void wc_audio_hit(WcAudio *a, u8 id);
 void wc_audio_splash(WcAudio *a);
+void wc_audio_power(WcAudio *a, u32 power);
+void wc_audio_pray(WcAudio *a, f32 volume);
+void wc_audio_drum(WcAudio *a, f32 volume, f32 pitch);
+void wc_audio_groan(WcAudio *a, f32 volume, f32 pitch);
 void wc_audio_thunder(WcAudio *a, f32 delay, f32 strength);
 
 // ---- block icons for the hud and inventory ----

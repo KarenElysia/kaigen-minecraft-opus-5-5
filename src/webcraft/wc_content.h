@@ -37,6 +37,11 @@ HZ_STRUCT_TYPEDEF(WcMobDef) {
   f32 spawn_min;
   f32 spawn_max;
   u32 max_count;
+  f32 scale;        // body size factor: the hitbox and the model grow with it
+  f32 shoot_range;  // 0 for a melee enemy; else it spits at a target this close
+  f32 keep_dist;    // a shooter steps in to this distance and backs off when closer than 60% of it
+  f32 proj_speed;   // blocks per second of the spit
+  f32 weight;       // share of the natural and camp spawns
 };
 
 HZ_STRUCT_TYPEDEF(WcMobAsset) {
@@ -70,6 +75,16 @@ HZ_STRUCT_TYPEDEF(WcTribeDef) {
   u32 camp_cap_start;     // guards at the first night; one more every night
   u32 camp_cap_max;
   u32 camp_raid_min;      // guards needed before a raid sets out
+  f32 thirst_rate;        // hp a follower loses per second in a desert away from water
+  f32 thirst_floor;       // thirst never takes a follower below this hp
+  f32 water_radius;       // water this close keeps a follower from thirst
+  f32 cold_slow;          // speed factor of a follower on snow away from light
+  f32 warm_light;         // block light that keeps the cold off
+  u32 warrior_every;      // every Nth follower to appear is a warrior (0: none)
+  f32 warrior_hp;
+  f32 warrior_damage;     // per blow
+  f32 warrior_cooldown;   // seconds between blows
+  f32 warrior_sight;      // blocks: an enemy this close is attacked
 };
 
 HZ_STRUCT_TYPEDEF(WcTribeAsset) {
@@ -119,6 +134,7 @@ HZ_STRUCT_TYPEDEF(WcSaveDrop) {
 
 HZ_STRUCT_TYPEDEF(WcSaveFollower) {
   f32 x, y, z;
+  u32 kind; // version 4: 0 worker, 1 warrior
 };
 
 HZ_STRUCT_TYPEDEF(WcSaveHut) {

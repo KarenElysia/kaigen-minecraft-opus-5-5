@@ -20,18 +20,46 @@ hz_internal const f32 WC_DIFF_COUNT[3] = {0.6f, 1.0f, 1.5f};
 void wc_mobdef_defaults(WcMobDef *d) {
   *d = (WcMobDef){.health = 10, .speed = 2.6f, .damage = 3, .attack_cooldown = 1, .windup = 0.35f, .sight = 22,
                   .reach = 1.15f, .light_fear = 8, .burn_per_sec = 3, .spawn_period = 2.5f, .spawn_min = 18,
-                  .spawn_max = 28, .max_count = 8};
+                  .spawn_max = 28, .max_count = 8, .scale = 1, .weight = 10};
+}
+
+hz_internal void wc_mobdef_kinds_defaults(WcMobDef *k) {
+  wc_mobdef_defaults(&k[WC_MOB_GLOOM]);
+  k[WC_MOB_SPITTER] = k[WC_MOB_GLOOM];
+  k[WC_MOB_SPITTER].health = 6;
+  k[WC_MOB_SPITTER].speed = 2;
+  k[WC_MOB_SPITTER].damage = 2;
+  k[WC_MOB_SPITTER].attack_cooldown = 2;
+  k[WC_MOB_SPITTER].windup = 0.7f;
+  k[WC_MOB_SPITTER].scale = 0.85f;
+  k[WC_MOB_SPITTER].shoot_range = 14;
+  k[WC_MOB_SPITTER].keep_dist = 8;
+  k[WC_MOB_SPITTER].proj_speed = 11;
+  k[WC_MOB_SPITTER].weight = 3;
+  k[WC_MOB_BRUTE] = k[WC_MOB_GLOOM];
+  k[WC_MOB_BRUTE].health = 24;
+  k[WC_MOB_BRUTE].speed = 1.8f;
+  k[WC_MOB_BRUTE].damage = 7;
+  k[WC_MOB_BRUTE].attack_cooldown = 1.6f;
+  k[WC_MOB_BRUTE].windup = 0.6f;
+  k[WC_MOB_BRUTE].reach = 1.7f;
+  k[WC_MOB_BRUTE].scale = 1.4f;
+  k[WC_MOB_BRUTE].weight = 2;
 }
 
 void wc_mobs_init(WcMobs *m, Allocator *alloc, u64 seed) {
   memzero_struct(m);
   m->items = ALLOC_ARRAY(alloc, WcMob, WC_MAX_MOBS);
   m->rng = random_create(seed);
-  wc_mobdef_defaults(&m->def);
+  wc_mobdef_kinds_defaults(m->kinds);
+  m->def = m->kinds[WC_MOB_GLOOM];
   m->spawn_t = m->def.spawn_period;
 }
 
-void wc_mobs_clear(WcMobs *m) { m->count = 0; }
+void wc_mobs_clear(WcMobs *m) {
+  m->count = 0;
+  m->spit_count = 0;
+}
 
 hz_internal b32 wc_mob_solid(const WcWorld *w, i32 x, i32 y, i32 z) {
   if (y < 0) return true;
@@ -39,10 +67,11 @@ hz_internal b32 wc_mob_solid(const WcWorld *w, i32 x, i32 y, i32 z) {
   return wc_solid[wc_world_block(w, x, y, z)] == 1;
 }
 
-hz_internal b32 wc_mob_collides(const WcWorld *w, f64 px, f64 py, f64 pz) {
-  i32 x0 = wc_floor_i(px - WC_MOB_HALF + WC_MOB_EPS), x1 = wc_floor_i(px + WC_MOB_HALF - WC_MOB_EPS);
-  i32 y0 = wc_floor_i(py + WC_MOB_EPS), y1 = wc_floor_i(py + WC_MOB_HEIGHT - WC_MOB_EPS);
-  i32 z0 = wc_floor_i(pz - WC_MOB_HALF + WC_MOB_EPS), z1 = wc_floor_i(pz + WC_MOB_HALF - WC_MOB_EPS);
+hz_internal b32 wc_mob_collides(const WcWorld *w, f64 px, f64 py, f64 pz, f64 scale) {
+  f64 half = WC_MOB_HALF * scale;
+  i32 x0 = wc_floor_i(px - half + WC_MOB_EPS), x1 = wc_floor_i(px + half - WC_MOB_EPS);
+  i32 y0 = wc_floor_i(py + WC_MOB_EPS), y1 = wc_floor_i(py + WC_MOB_HEIGHT * scale - WC_MOB_EPS);
+  i32 z0 = wc_floor_i(pz - half + WC_MOB_EPS), z1 = wc_floor_i(pz + half - WC_MOB_EPS);
   for (i32 y = y0; y <= y1; y++)
     for (i32 z = z0; z <= z1; z++)
       for (i32 x = x0; x <= x1; x++)
@@ -51,18 +80,18 @@ hz_internal b32 wc_mob_collides(const WcWorld *w, f64 px, f64 py, f64 pz) {
 }
 
 // moves along one axis in short steps and settles against the first obstacle; true if blocked
-hz_internal b32 wc_mob_move_axis(const WcWorld *w, WcV3d *p, u32 axis, f64 amount) {
+hz_internal b32 wc_mob_move_axis(const WcWorld *w, WcV3d *p, u32 axis, f64 amount, f64 scale) {
   u32 steps = (u32)(m_abs(amount) / 0.25) + 1;
   f64 d = amount / steps;
   f64 *c = axis == 0 ? &p->x : axis == 1 ? &p->y : &p->z;
   for (u32 i = 0; i < steps; i++) {
     *c += d;
-    if (!wc_mob_collides(w, p->x, p->y, p->z)) continue;
+    if (!wc_mob_collides(w, p->x, p->y, p->z, scale)) continue;
     *c -= d;
     for (u32 k = 0; k < 4; k++) {
       d *= 0.5;
       *c += d;
-      if (wc_mob_collides(w, p->x, p->y, p->z)) *c -= d;
+      if (wc_mob_collides(w, p->x, p->y, p->z, scale)) *c -= d;
     }
     return true;
   }
@@ -71,16 +100,27 @@ hz_internal b32 wc_mob_move_axis(const WcWorld *w, WcV3d *p, u32 axis, f64 amoun
 
 hz_internal f32 wc_mob_rand(WcMobs *m) { return random_f32(&m->rng); }
 
-b32 wc_mobs_spawn_at(WcMobs *m, WcV3d pos) {
-  if (m->count >= WC_MAX_MOBS) return false;
-  m->items[m->count++] = (WcMob){.pos = pos, .health = m->def.health * m->health_scale, .attack_cd = m->def.attack_cooldown};
+b32 wc_mobs_spawn_kind(WcMobs *m, WcV3d pos, WcMobKind kind, b32 camp) {
+  if (m->count >= WC_MAX_MOBS || kind >= WC_MOB_KINDS) return false;
+  const WcMobDef *d = &m->kinds[kind];
+  m->items[m->count++] = (WcMob){.pos = pos, .kind = kind, .camp = camp, .health = d->health * m->health_scale,
+                                 .attack_cd = d->attack_cooldown};
   return true;
 }
 
-b32 wc_mobs_spawn_camp(WcMobs *m, WcV3d pos) {
-  if (!wc_mobs_spawn_at(m, pos)) return false;
-  m->items[m->count - 1].camp = true;
-  return true;
+b32 wc_mobs_spawn_at(WcMobs *m, WcV3d pos) { return wc_mobs_spawn_kind(m, pos, WC_MOB_GLOOM, false); }
+
+b32 wc_mobs_spawn_camp(WcMobs *m, WcV3d pos) { return wc_mobs_spawn_kind(m, pos, WC_MOB_GLOOM, true); }
+
+WcMobKind wc_mobs_pick_kind(WcMobs *m) {
+  f32 total = 0;
+  for (u32 k = 0; k < WC_MOB_KINDS; k++) total += m->kinds[k].weight;
+  f32 r = wc_mob_rand(m) * total;
+  for (u32 k = 0; k < WC_MOB_KINDS; k++) {
+    if (r < m->kinds[k].weight) return (WcMobKind)k;
+    r -= m->kinds[k].weight;
+  }
+  return WC_MOB_GLOOM;
 }
 
 u32 wc_mobs_camp_count(const WcMobs *m) {
@@ -102,9 +142,9 @@ hz_internal void wc_mobs_try_spawn(WcMobs *m, const WcWorld *w, WcV3d player) {
   if (floor_y < 1) floor_y = 1;
   while (y > floor_y && !wc_mob_solid(w, bx, y - 1, bz)) y--;
   if (y <= floor_y) return;
-  if (wc_mob_solid(w, bx, y, bz) || wc_mob_solid(w, bx, y + 1, bz)) return;
+  if (wc_mob_solid(w, bx, y, bz) || wc_mob_solid(w, bx, y + 1, bz) || wc_mob_solid(w, bx, y + 2, bz)) return;
   if (wc_world_block(w, bx, y - 1, bz) == B_WATER || wc_world_block(w, bx, y, bz) == B_WATER) return;
-  wc_mobs_spawn_at(m, (WcV3d){bx + 0.5, y + 0.001, bz + 0.5});
+  wc_mobs_spawn_kind(m, (WcV3d){bx + 0.5, y + 0.001, bz + 0.5}, wc_mobs_pick_kind(m), false);
 }
 
 // true when the next step ahead is lit, wet or over a drop: the mob will not take it
@@ -171,9 +211,22 @@ hz_internal b32 wc_mob_follow(WcMobs *m, WcMob *mob, const WcWorld *w, i32 gx, i
   return false;
 }
 
+// true when no solid block lies on the straight line between two points
+hz_internal b32 wc_mob_los(const WcWorld *w, v3 a, v3 b) {
+  v3 d = {b.x - a.x, b.y - a.y, b.z - a.z};
+  f32 len = m_sqrtf(d.x * d.x + d.y * d.y + d.z * d.z);
+  u32 steps = (u32)(len / 0.5f) + 1;
+  for (u32 i = 1; i < steps; i++) {
+    f32 t = (f32)i / (f32)steps;
+    if (wc_mob_solid(w, wc_floor_i(a.x + d.x * t), wc_floor_i(a.y + d.y * t), wc_floor_i(a.z + d.z * t))) return false;
+  }
+  return true;
+}
+
 hz_internal void wc_mob_step(WcMobs *m, WcMob *mob, f32 dt, const WcWorld *w, WcV3d player, f32 *damage, v3 *knock,
                              WcTribe *tribe) {
-  const WcMobDef *def = &m->def;
+  const WcMobDef *def = &m->kinds[mob->kind];
+  b32 shooter = def->shoot_range > 0;
   WcMobTarget tg = wc_mob_target(mob, player, tribe, def->sight);
   v3 dir = {0, 0, -1}, to_target = {0, 0, -1};
   f32 want = 0;
@@ -181,7 +234,13 @@ hz_internal void wc_mob_step(WcMobs *m, WcMob *mob, f32 dt, const WcWorld *w, Wc
     f64 dx = tg.x - mob->pos.x, dz = tg.z - mob->pos.z;
     if (tg.dist > 1e-4f) to_target = (v3){(f32)dx / tg.dist, 0, (f32)dz / tg.dist};
     dir = to_target;
-    want = tg.dist > 0.9f ? def->speed * m->speed_scale : 0.0f;
+    f32 stop = shooter ? def->keep_dist : def->reach * 0.78f;
+    want = tg.dist > stop ? def->speed * m->speed_scale : 0.0f;
+    // a shooter that is crowded backs away
+    if (shooter && tg.dist < def->keep_dist * 0.6f) {
+      dir = (v3){-to_target.x, 0, -to_target.z};
+      want = def->speed * m->speed_scale * 0.7f;
+    }
   } else {
     // the camp's guards march on the raid target, or walk back to the totem when they have strayed
     b32 goal = false;
@@ -227,26 +286,43 @@ hz_internal void wc_mob_step(WcMobs *m, WcMob *mob, f32 dt, const WcWorld *w, Wc
       mob->wander_t = 0;
     }
   }
-  mob->yaw = m_atan2f(-dir.x, -dir.z);
+  // a shooter keeps facing its target, even as it backs away
+  mob->yaw = shooter && tg.valid ? m_atan2f(-to_target.x, -to_target.z) : m_atan2f(-dir.x, -dir.z);
   f32 k = 1 - m_expf(-8 * dt);
   mob->vel.x += (dir.x * want - mob->vel.x) * k;
   mob->vel.z += (dir.z * want - mob->vel.z) * k;
   mob->vel.y -= WC_MOB_GRAVITY * dt;
-  b32 blocked = wc_mob_move_axis(w, &mob->pos, 0, mob->vel.x * dt);
-  blocked |= wc_mob_move_axis(w, &mob->pos, 2, mob->vel.z * dt);
+  b32 blocked = wc_mob_move_axis(w, &mob->pos, 0, mob->vel.x * dt, def->scale);
+  blocked |= wc_mob_move_axis(w, &mob->pos, 2, mob->vel.z * dt, def->scale);
   if (blocked && mob->on_ground) mob->vel.y = WC_MOB_JUMP_V;
-  b32 hit_y = wc_mob_move_axis(w, &mob->pos, 1, mob->vel.y * dt);
+  b32 hit_y = wc_mob_move_axis(w, &mob->pos, 1, mob->vel.y * dt, def->scale);
   mob->on_ground = hit_y && mob->vel.y < 0;
   if (hit_y) mob->vel.y = 0;
   mob->walk += m_sqrtf(mob->vel.x * mob->vel.x + mob->vel.z * mob->vel.z) * dt;
   mob->hurt_t = m_maxf(0, mob->hurt_t - dt);
   mob->attack_cd -= dt;
   f64 dy = tg.y - mob->pos.y;
-  b32 in_reach = tg.valid && tg.dist < def->reach && dy > -1.7 && dy < 1.7;
+  b32 in_reach = tg.valid && dy > -1.7 * def->scale && dy < 1.7 * def->scale &&
+                 tg.dist < (shooter ? def->shoot_range : def->reach);
+  if (shooter) {
+    v3 from = {(f32)mob->pos.x, (f32)mob->pos.y + 1.3f * def->scale, (f32)mob->pos.z};
+    v3 to = {(f32)tg.x, (f32)tg.y + (tg.is_player ? 1.0f : 0.6f), (f32)tg.z};
+    in_reach = tg.valid && tg.dist < def->shoot_range && dy > -6 && dy < 6 && wc_mob_los(w, from, to);
+  }
   // a swing starts in reach, lands after the windup if the target is still there
   if (mob->windup_t > 0) {
     mob->windup_t -= dt;
-    if (mob->windup_t <= 0 && in_reach) {
+    if (mob->windup_t <= 0 && in_reach && shooter) {
+      // the spit flies at the target's chest from the mob's head
+      v3 from = {(f32)mob->pos.x, (f32)mob->pos.y + 1.3f * def->scale, (f32)mob->pos.z};
+      v3 d = {(f32)tg.x - from.x, (f32)tg.y + (tg.is_player ? 1.0f : 0.6f) - from.y, (f32)tg.z - from.z};
+      f32 len = m_sqrtf(d.x * d.x + d.y * d.y + d.z * d.z);
+      if (len > 1e-3f && m->spit_count < WC_MAX_SPITS) {
+        f32 inv = def->proj_speed / len;
+        m->spits[m->spit_count++] = (WcSpit){.pos = {from.x, from.y, from.z}, .vel = {d.x * inv, d.y * inv, d.z * inv},
+                                             .damage = def->damage * m->damage_scale, .life = 2.0f};
+      }
+    } else if (mob->windup_t <= 0 && in_reach) {
       if (tg.is_player) {
         *damage += def->damage * m->damage_scale;
         knock->x += to_target.x * 6;
@@ -259,6 +335,41 @@ hz_internal void wc_mob_step(WcMobs *m, WcMob *mob, f32 dt, const WcWorld *w, Wc
     mob->attack_cd = def->attack_cooldown;
     mob->windup_t = def->windup;
   }
+}
+
+// spits fly straight, vanish in a block, and hurt the player or a follower they touch
+hz_internal void wc_spits_update(WcMobs *m, f32 dt, const WcWorld *w, WcV3d player, f32 *damage, v3 *knock,
+                                 WcTribe *tribe) {
+  u32 kept = 0;
+  for (u32 i = 0; i < m->spit_count; i++) {
+    WcSpit s = m->spits[i];
+    s.life -= dt;
+    s.pos.x += s.vel.x * dt;
+    s.pos.y += s.vel.y * dt;
+    s.pos.z += s.vel.z * dt;
+    if (s.life <= 0 || wc_mob_solid(w, wc_floor_i(s.pos.x), wc_floor_i(s.pos.y), wc_floor_i(s.pos.z))) continue;
+    f64 px = s.pos.x - player.x, py = s.pos.y - (player.y + 0.9), pz = s.pos.z - player.z;
+    if (px * px + py * py + pz * pz < 0.6 * 0.6) {
+      *damage += s.damage;
+      f32 len = m_sqrtf(s.vel.x * s.vel.x + s.vel.z * s.vel.z);
+      if (len > 1e-3f) {
+        knock->x += s.vel.x / len * 3;
+        knock->z += s.vel.z / len * 3;
+      }
+      continue;
+    }
+    b32 hit = false;
+    for (u32 k = 0; tribe && k < tribe->count && !hit; k++) {
+      WcFollower *f = &tribe->f[k];
+      f64 fx = s.pos.x - f->pos.x, fy = s.pos.y - (f->pos.y + 0.6), fz = s.pos.z - f->pos.z;
+      if (fx * fx + fy * fy + fz * fz < 0.5 * 0.5) {
+        f->hp -= s.damage;
+        hit = true;
+      }
+    }
+    if (!hit) m->spits[kept++] = s;
+  }
+  m->spit_count = kept;
 }
 
 void wc_mobs_update(WcMobs *m, f32 dt, const WcWorld *w, WcV3d player, b32 night, f32 *damage, v3 *knock,
@@ -292,6 +403,7 @@ void wc_mobs_update(WcMobs *m, f32 dt, const WcWorld *w, WcV3d player, b32 night
     m->items[kept++] = mob;
   }
   m->count = kept;
+  wc_spits_update(m, dt, w, player, damage, knock, tribe);
 }
 
 i32 wc_mobs_raycast(const WcMobs *m, WcV3d o, v3 d, f32 max_dist, f32 *dist_out) {
@@ -300,8 +412,9 @@ i32 wc_mobs_raycast(const WcMobs *m, WcV3d o, v3 d, f32 max_dist, f32 *dist_out)
   f64 dir[3] = {d.x, d.y, d.z};
   for (u32 i = 0; i < m->count; i++) {
     const WcMob *mob = &m->items[i];
-    f64 lo[3] = {mob->pos.x - WC_MOB_HALF - o.x, mob->pos.y - o.y, mob->pos.z - WC_MOB_HALF - o.z};
-    f64 hi[3] = {lo[0] + 2 * WC_MOB_HALF, lo[1] + WC_MOB_HEIGHT, lo[2] + 2 * WC_MOB_HALF};
+    f64 sc = m->kinds[mob->kind].scale;
+    f64 lo[3] = {mob->pos.x - WC_MOB_HALF * sc - o.x, mob->pos.y - o.y, mob->pos.z - WC_MOB_HALF * sc - o.z};
+    f64 hi[3] = {lo[0] + 2 * WC_MOB_HALF * sc, lo[1] + WC_MOB_HEIGHT * sc, lo[2] + 2 * WC_MOB_HALF * sc};
     f64 t0 = 0, t1 = best_t;
     b32 ok = true;
     for (u32 a = 0; a < 3 && ok; a++) {
@@ -476,5 +589,6 @@ void wc_mobs_tune(WcGame *g) {
   WcMobAsset *asset = asset_get(g->assets, g->mob_asset, WcMobAsset);
   if (!asset) return;
   Array(WcMobDef) defs = blob_array_get(WcMobDef, &asset->defs);
+  for (u32 k = 0; k < WC_MOB_KINDS && k < defs.len; k++) m->kinds[k] = defs.items[k];
   if (defs.len > 0) m->def = defs.items[0];
 }

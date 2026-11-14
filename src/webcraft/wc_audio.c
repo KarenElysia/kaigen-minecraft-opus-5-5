@@ -199,6 +199,126 @@ hz_internal HzHandleT(AudioSource) wc_make_rain(WcAudio *a) {
   return src;
 }
 
+// a soft choir of sines that swells and fades: the followers' prayer
+hz_internal HzHandleT(AudioSource) wc_make_pray(WcAudio *a) {
+  u32 sr = PG_AUDIO_RATE, n = sr * 5 / 2;
+  TempAllocator tmp = tctx_temp_allocator_begin(NULL);
+  f32 *buf = ALLOC_ARRAY(&tmp.allocator, f32, n);
+  const f32 freqs[3] = {98.0f, 147.0f, 196.0f};
+  const f32 gains[3] = {0.5f, 0.3f, 0.2f};
+  for (u32 k = 0; k < 3; k++) {
+    PgOsc osc = {0};
+    for (u32 i = 0; i < n; i++) {
+      f32 s = m_sinf(M_PI * (f32)i / n);
+      buf[i] += pg_osc_next(&osc, sr, freqs[k] * (1.0f + 0.004f * (f32)k), PG_OSC_SINE) * gains[k] * s * s * 0.5f;
+    }
+  }
+  HzHandleT(AudioSource) src = wc_make_source(a, buf, n);
+  tctx_temp_allocator_end(tmp);
+  return src;
+}
+
+// a low thump: a sine falling from 140 to 50 Hz under a short dull noise tick
+hz_internal HzHandleT(AudioSource) wc_make_drum(WcAudio *a) {
+  u32 sr = PG_AUDIO_RATE, n = sr / 2;
+  TempAllocator tmp = tctx_temp_allocator_begin(NULL);
+  f32 *buf = ALLOC_ARRAY(&tmp.allocator, f32, n);
+  pg_noise_fill(buf, n, PG_NOISE_WHITE, &a->rng);
+  PgButter lp = {0};
+  pg_butlp_set(&lp, sr, 320);
+  pg_butter_process(&lp, buf, n);
+  PgOsc osc = {0};
+  for (u32 i = 0; i < n; i++) {
+    f32 t = (f32)i / sr;
+    f32 env = t < 0.004f ? t / 0.004f : m_expf(-(t - 0.004f) * 9.0f);
+    f32 tone = pg_osc_next(&osc, sr, wc_exp_ramp(140, 50, t / 0.25f), PG_OSC_SINE);
+    buf[i] = (tone * 0.8f + buf[i] * 3.0f * m_expf(-t * 40.0f)) * env;
+  }
+  HzHandleT(AudioSource) src = wc_make_source(a, buf, n);
+  tctx_temp_allocator_end(tmp);
+  return src;
+}
+
+// a gloomy groan: a sawtooth sliding down with a slow vibrato, muffled by a low-pass
+hz_internal HzHandleT(AudioSource) wc_make_groan(WcAudio *a) {
+  u32 sr = PG_AUDIO_RATE, n = sr;
+  TempAllocator tmp = tctx_temp_allocator_begin(NULL);
+  f32 *buf = ALLOC_ARRAY(&tmp.allocator, f32, n);
+  PgOsc osc = {0}, lfo = {0};
+  for (u32 i = 0; i < n; i++) {
+    f32 t = (f32)i / sr;
+    f32 vib = 1.0f + 0.06f * pg_osc_next(&lfo, sr, 5.0f, PG_OSC_SINE);
+    f32 env = t < 0.12f ? t / 0.12f : m_expf(-(t - 0.12f) * 3.2f);
+    buf[i] = pg_osc_next(&osc, sr, wc_exp_ramp(95, 62, t) * vib, PG_OSC_SAW) * env * 0.5f;
+  }
+  PgButter lp = {0};
+  pg_butlp_set(&lp, sr, 520);
+  pg_butter_process(&lp, buf, n);
+  for (u32 i = 0; i < n; i++) buf[i] *= 2.0f;
+  HzHandleT(AudioSource) src = wc_make_source(a, buf, n);
+  tctx_temp_allocator_end(tmp);
+  return src;
+}
+
+// one voice per divine power: a rumble for the earth, a bell for light, a swell of water for the flood, a rising chord for dawn
+hz_internal HzHandleT(AudioSource) wc_make_power(WcAudio *a, WcPowerId id) {
+  u32 sr = PG_AUDIO_RATE, n = sr * 2;
+  TempAllocator tmp = tctx_temp_allocator_begin(NULL);
+  f32 *buf = ALLOC_ARRAY(&tmp.allocator, f32, n);
+  if (id == WC_POWER_RAISE || id == WC_POWER_LOWER) {
+    pg_noise_fill(buf, n, PG_NOISE_WHITE, &a->rng);
+    PgButter lp = {0};
+    pg_butlp_set(&lp, sr, id == WC_POWER_RAISE ? 200 : 140);
+    pg_butter_process(&lp, buf, n);
+    PgOsc osc = {0};
+    for (u32 i = 0; i < n; i++) {
+      f32 t = (f32)i / sr;
+      f32 env = t < 0.03f ? t / 0.03f : m_expf(-(t - 0.03f) * 4.0f);
+      f32 f0 = id == WC_POWER_RAISE ? wc_exp_ramp(45, 70, t) : wc_exp_ramp(70, 40, t);
+      buf[i] = (buf[i] * 5.0f + pg_osc_next(&osc, sr, f0, PG_OSC_SINE) * 0.7f) * env;
+    }
+  } else if (id == WC_POWER_LIGHT) {
+    const f32 freqs[3] = {1320.0f, 1980.0f, 2640.0f};
+    const f32 gains[3] = {0.4f, 0.2f, 0.1f};
+    for (u32 k = 0; k < 3; k++) {
+      PgOsc osc = {0};
+      for (u32 i = 0; i < n; i++) {
+        f32 t = (f32)i / sr;
+        f32 env = t < 0.004f ? t / 0.004f : m_expf(-(t - 0.004f) * (2.5f + (f32)k * 1.5f));
+        buf[i] += pg_osc_next(&osc, sr, freqs[k], PG_OSC_SINE) * gains[k] * env;
+      }
+    }
+  } else if (id == WC_POWER_FLOOD) {
+    pg_noise_fill(buf, n, PG_NOISE_WHITE, &a->rng);
+    PgButter lp = {0};
+    const u32 block = 64;
+    for (u32 i = 0; i < n; i += block) {
+      f32 t = (f32)i / sr;
+      pg_butlp_set(&lp, sr, 500.0f + 1400.0f * m_sinf(M_PI * m_clampf(t / 1.6f, 0, 1)));
+      u32 len = i + block <= n ? block : n - i;
+      pg_butter_process(&lp, buf + i, len);
+    }
+    for (u32 i = 0; i < n; i++) {
+      f32 t = (f32)i / sr;
+      f32 s = m_sinf(M_PI * m_clampf(t / 1.6f, 0, 1));
+      buf[i] *= s * s * 1.6f;
+    }
+  } else {
+    const f32 ratios[3] = {1.0f, 1.25f, 1.5f};
+    for (u32 k = 0; k < 3; k++) {
+      PgOsc osc = {0};
+      for (u32 i = 0; i < n; i++) {
+        f32 t = (f32)i / sr;
+        f32 env = t < 1.1f ? t / 1.1f : m_expf(-(t - 1.1f) * 4.0f);
+        buf[i] += pg_osc_next(&osc, sr, wc_exp_ramp(220, 660, t / 1.2f) * ratios[k], PG_OSC_SINE) * 0.2f * env;
+      }
+    }
+  }
+  HzHandleT(AudioSource) src = wc_make_source(a, buf, n);
+  tctx_temp_allocator_end(tmp);
+  return src;
+}
+
 void wc_audio_init(WcAudio *a, Allocator *alloc) {
   memzero_struct(a);
   a->alloc = *alloc;
@@ -226,6 +346,11 @@ void wc_audio_init(WcAudio *a, Allocator *alloc) {
   a->thunder = ALLOC_ARRAY(alloc, HzHandleT(AudioSource), WC_THUNDER_VARIANTS);
   for (u32 i = 0; i < WC_THUNDER_VARIANTS; i++) a->thunder[i] = wc_make_thunder(a, 3.0f + i * 1.25f);
   a->rain = wc_make_rain(a);
+  a->pray = wc_make_pray(a);
+  a->drum = wc_make_drum(a);
+  a->groan = wc_make_groan(a);
+  for (u32 i = 0; i <= WC_POWER_DAWN; i++)
+    if (i != WC_POWER_LIGHTNING) a->power[i] = wc_make_power(a, (WcPowerId)i);
   a->pending = ALLOC_ARRAY(alloc, WcPendingThunder, WC_MAX_PENDING_THUNDER);
   a->rain_voice = audio_play(&a->sys, a->rain,
                              &(AudioPlayDesc){.bus = AUDIO_BUS_SFX, .volume = 1e-4f, .loop = true, .protected_voice = true});
@@ -242,6 +367,13 @@ void wc_audio_place(WcAudio *a, u8 id) { wc_play(a, a->place[wc_material_of(id)]
 void wc_audio_step(WcAudio *a, u8 id) { wc_play(a, a->step[wc_material_of(id)], 1.0f, wc_arand(a, 0.857f, 1.143f)); }
 void wc_audio_hit(WcAudio *a, u8 id) { wc_play(a, a->hit[wc_material_of(id)], 0.8f, wc_arand(a, 0.9f, 1.1f)); }
 void wc_audio_splash(WcAudio *a) { wc_play(a, a->splash, 1.0f, wc_arand(a, 0.82f, 1.18f)); }
+
+void wc_audio_power(WcAudio *a, u32 power) {
+  if (power <= WC_POWER_DAWN && power != WC_POWER_LIGHTNING) wc_play(a, a->power[power], 1.0f, 1.0f);
+}
+void wc_audio_pray(WcAudio *a, f32 volume) { wc_play(a, a->pray, volume, wc_arand(a, 0.97f, 1.03f)); }
+void wc_audio_drum(WcAudio *a, f32 volume, f32 pitch) { wc_play(a, a->drum, volume, pitch); }
+void wc_audio_groan(WcAudio *a, f32 volume, f32 pitch) { wc_play(a, a->groan, volume, pitch * wc_arand(a, 0.92f, 1.08f)); }
 
 void wc_audio_thunder(WcAudio *a, f32 delay, f32 strength) {
   if (a->pending_count == WC_MAX_PENDING_THUNDER) return;
