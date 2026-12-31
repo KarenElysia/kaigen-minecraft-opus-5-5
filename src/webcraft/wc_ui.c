@@ -75,7 +75,7 @@ hz_internal b32 wc_button(WcGame *g, HzUIElementId id, const char *label, WcButt
                  .padding = {.left = 16, .right = 16},
                  .child_alignment = {.x = UI_ALIGN_X_CENTER, .y = UI_ALIGN_Y_CENTER}},
       .background_color = bg,
-      .gradient = grad,
+      .gradient = &grad,
       .corner_radius = ui_corner_radius(10),
       .border = {.color = border, .width = ui_border_outside(1)},
       .transform = transform,
@@ -153,8 +153,8 @@ hz_internal void wc_loading_screen(WcGame *g) {
           ui_element({.layout = {.sizing = {.width = ui_sizing_fixed(320 * m_clampf(prog, 0, 1)),
                                             .height = ui_sizing_grow(0)}},
                       .corner_radius = ui_corner_radius(4),
-                      .gradient = {.kind = UI_GRADIENT_LINEAR, .angle = 90, .stop_count = 2,
-                                   .stops = {{0, {98, 176, 79, 255}}, {1, {155, 224, 127, 255}}}}}) {}
+                      .gradient = ui_gradient(.kind = UI_GRADIENT_LINEAR, .angle = 90, .stop_count = 2,
+                                   .stops = {{0, {98, 176, 79, 255}}, {1, {155, 224, 127, 255}}})}) {}
         }
         ui_element({.layout = {.margin = {.top = 8}}}) {
           ui_text(wc_uis(text), ui_text_config({.fontSize = 13, .textColor = WC_C_MUTED}));
