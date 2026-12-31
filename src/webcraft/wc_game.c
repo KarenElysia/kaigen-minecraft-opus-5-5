@@ -711,7 +711,7 @@ hz_internal void wc_game_update(WcGame *g, AppMemory *memory) {
   u64 cpu0 = os_time_now();
   f32 dt = m_clampf(memory->dt, 0.0001f, 0.1f);
   g->elapsed += dt;
-  input_update(&g->input, &memory->input_events, memory->total_time);
+  window_front_input(&g->front, &g->input, memory);
   g->input_now = memory->total_time;
   g->fps_frames++;
   g->fps_time += dt;

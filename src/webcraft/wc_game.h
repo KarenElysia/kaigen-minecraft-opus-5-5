@@ -9,6 +9,7 @@
 #include "audio.h"
 #include "assets/assets.h"
 #include "ui/ui.h"
+#include "webcraft/window_front.h"
 
 // ---- player ----
 
@@ -578,6 +579,7 @@ typedef struct {
   Allocator alloc;
   AssetSystem *assets;
   UISystem *ui;
+  WindowFront front; // the window may open without being told that it is in front
   InputSystem input;
 
   WcTextureData tex;
